@@ -443,6 +443,9 @@
   }
   const roomFill = { overdue: '#f6caca', soon: '#fbe6a8', open: '#e4e9ef', clear: '#e7f6ed' };
 
+  const phoneQuery = window.matchMedia('(max-width: 760px)');
+  phoneQuery.addEventListener('change', () => { if (state.data && state.tab === 'floorplan') renderFloorplan(); });
+
   function renderFloorplan() {
     const rooms = state.data.rooms;
     const floors = [...new Set(rooms.filter(r => r.floor && r.w).map(r => r.floor))];
@@ -451,15 +454,29 @@
 
     const outsideIds = ['backyard', 'frontyard'];
     let svg = '';
+    const compact = phoneQuery.matches;
     for (const r of rooms.filter(r => r.floor === state.floor && r.w)) {
       const n = roomTasks(r.id).length;
       const st = roomState(r.id);
       const outside = outsideIds.includes(r.id) || /yard|patio|deck/i.test(r.name);
-      svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
-        <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
-        <text x="${r.x + 12}" y="${r.y + 28}">${esc(r.name)}</text>
-        ${n ? `<text class="badge" x="${r.x + 12}" y="${r.y + 50}">${n} task${n > 1 ? 's' : ''}</text>` : ''}
-      </g>`;
+      if (compact) {
+        // Phone: the whole map fits the screen, so use bigger text, short names and a count bubble.
+        const label = r.short || r.name;
+        const room = r.w - 20 - (n ? 56 : 0); // leave space for the count bubble
+        const size = Math.max(20, Math.min(36, Math.floor(room / (label.length * 0.58))));
+        svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
+          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
+          <text x="${r.x + 10}" y="${r.y + size + 8}" style="font-size:${size}px">${esc(label)}</text>
+          ${n ? `<circle class="count-bubble" cx="${r.x + r.w - 30}" cy="${r.y + 30}" r="22"></circle>
+                 <text class="count-text" x="${r.x + r.w - 30}" y="${r.y + 30}">${n}</text>` : ''}
+        </g>`;
+      } else {
+        svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
+          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
+          <text x="${r.x + 12}" y="${r.y + 28}">${esc(r.name)}</text>
+          ${n ? `<text class="badge" x="${r.x + 12}" y="${r.y + 50}">${n} task${n > 1 ? 's' : ''}</text>` : ''}
+        </g>`;
+      }
     }
     $('#floorplan').innerHTML = svg;
 
@@ -491,7 +508,7 @@
   $('#btn-guide').addEventListener('click', openGuide);
   function renderRoomPanel() {
     const panel = $('#fp-panel');
-    if (!state.room) { panel.innerHTML = '<h3>Pick a room</h3><p class="muted">Click any room or yard to see its open tasks and past work.</p>'; return; }
+    if (!state.room) { panel.innerHTML = '<h3>Pick a room</h3><p class="muted">Tap any room or yard to see its open tasks and past work.</p>'; return; }
     const id = state.room === '__none' ? '' : state.room;
     const name = id ? roomName(id) : 'No room';
     const open = roomTasks(id).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.priority || 9) - (b.priority || 9));

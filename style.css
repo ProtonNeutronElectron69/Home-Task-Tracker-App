@@ -143,6 +143,8 @@ main { padding: 16px 18px 40px; max-width: 1200px; margin: 0 auto; }
 #floorplan .room.selected rect { stroke: var(--accent); stroke-width: 5; }
 #floorplan text { pointer-events: none; font-size: 20px; fill: #1d2733; font-weight: 600; }
 #floorplan text.badge { font-size: 16px; font-weight: 500; fill: #3d4a58; }
+#floorplan .count-bubble { fill: #1f3a5f; pointer-events: none; }
+#floorplan text.count-text { fill: #fff; font-size: 26px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
 .fp-panel { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; min-height: 200px; }
 .fp-panel h3 { margin-top: 0; }
 .fp-panel .task { padding: 8px; }
@@ -257,8 +259,6 @@ dialog legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
   /* Floorplan: wide enough to read, swipe sideways to see it all */
   .fp-head { gap: 8px; }
   .fp-head .legend { width: 100%; margin: 0; }
-  .fp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); }
-  .fp-scroll #floorplan { min-width: 720px; }
   .fp-panel { scroll-margin-top: 60px; }
   .fp-other button { padding: 10px 12px; }
 
