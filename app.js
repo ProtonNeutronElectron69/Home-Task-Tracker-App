@@ -1,0 +1,584 @@
+/* Home Task Tracker: the web app.
+ * Reads and writes one JSON file in a private GitHub repo through the GitHub API.
+ * This file contains no personal data; everything comes from the private repo after unlocking.
+ */
+(function () {
+  'use strict';
+  const L = window.Logic;
+  const CONN_KEY = 'htt.connection';
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+
+  const state = {
+    conn: null,          // { repo, token, branch, path }
+    data: null,          // contents of tasks.json
+    tab: 'list',
+    calMonth: null,      // "YYYY-MM"
+    calMode: 'type',
+    floor: 'Downstairs',
+    room: null,          // selected room id on floorplan
+  };
+
+  // ---------- Small helpers ----------
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function today() { return L.todayStr(); }
+  function soonDays() { return (state.data.settings && state.data.settings.dueSoonDays) || L.DUE_SOON_DAYS; }
+  function status(t) { return L.statusOf(t, today(), soonDays()); }
+  function cat(id) { return state.data.categories.find(c => c.id === id) || { id: '', name: 'Other', color: '#8a96a3' }; }
+  function room(id) { return state.data.rooms.find(r => r.id === id); }
+  function roomName(id) { const r = room(id); return r ? r.name : 'No room'; }
+  function prettyDate(d) {
+    const p = L.parse(d);
+    return new Date(p.y, p.m - 1, p.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+  let toastTimer;
+  function toast(msg, isErr) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.className = 'toast' + (isErr ? ' err' : '');
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, isErr ? 6000 : 2500);
+  }
+  function setSync(text) { $('#sync').textContent = text; }
+
+  // ---------- GitHub storage ----------
+  function b64encode(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function b64decode(b64) {
+    const bin = atob(b64.replace(/\s/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function apiUrl(conn) {
+    const path = conn.path.split('/').map(encodeURIComponent).join('/');
+    return `https://api.github.com/repos/${conn.repo}/contents/${path}`;
+  }
+  function headers(conn) {
+    return { Authorization: `Bearer ${conn.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  }
+  async function explain(res) {
+    if (res.status === 401) return 'GitHub did not accept the access key. It may have expired or been mistyped.';
+    if (res.status === 403) return 'The access key is not allowed to do that. Check it has Contents: Read and write on this repository.';
+    if (res.status === 404) return 'Could not find the repository or data file. Check the repository name.';
+    let msg = '';
+    try { msg = (await res.json()).message; } catch (e) { /* ignore */ }
+    return `GitHub error ${res.status}${msg ? ': ' + msg : ''}`;
+  }
+  async function loadRemote(conn) {
+    const res = await fetch(`${apiUrl(conn)}?ref=${encodeURIComponent(conn.branch)}`, { headers: headers(conn), cache: 'no-store' });
+    if (!res.ok) throw new Error(await explain(res));
+    const body = await res.json();
+    return { data: JSON.parse(b64decode(body.content)), sha: body.sha };
+  }
+  async function saveRemote(conn, data, sha, message) {
+    const res = await fetch(apiUrl(conn), {
+      method: 'PUT',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, headers(conn)),
+      body: JSON.stringify({ message, content: b64encode(JSON.stringify(data, null, 2) + '\n'), sha, branch: conn.branch }),
+    });
+    if (res.status === 409 || res.status === 422) return null; // someone else changed it; caller retries
+    if (!res.ok) throw new Error(await explain(res));
+    return true;
+  }
+
+  // Every change: grab the newest copy, apply the change, save. Retries if the file changed meanwhile.
+  let busy = Promise.resolve();
+  function commit(message, mutate) {
+    busy = busy.then(async () => {
+      setSync('Saving...');
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const { data, sha } = await loadRemote(state.conn);
+          mutate(data);
+          if (await saveRemote(state.conn, data, sha, message)) {
+            state.data = data;
+            setSync('Saved');
+            render();
+            return true;
+          }
+        }
+        throw new Error('Could not save because the file kept changing. Please try again.');
+      } catch (e) {
+        setSync('Not saved');
+        toast(e.message, true);
+        return false;
+      }
+    });
+    return busy;
+  }
+
+  // ---------- Startup and login ----------
+  async function start() {
+    try { state.conn = JSON.parse(localStorage.getItem(CONN_KEY) || 'null'); } catch (e) { state.conn = null; }
+    if (!state.conn) return showLogin();
+    setSync('Loading...');
+    try {
+      const { data } = await loadRemote(state.conn);
+      state.data = data;
+      showApp();
+      setSync('Up to date');
+    } catch (e) {
+      showLogin(e.message);
+    }
+  }
+
+  function showLogin(err) {
+    $('#app').hidden = true;
+    $('#login').hidden = false;
+    const f = $('#login-form');
+    if (state.conn) { f.repo.value = state.conn.repo; f.branch.value = state.conn.branch; f.path.value = state.conn.path; }
+    $('#login-error').hidden = !err;
+    $('#login-error').textContent = err || '';
+  }
+
+  $('#login-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const repo = f.repo.value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    const conn = { repo, token: f.token.value.trim(), branch: f.branch.value.trim() || 'main', path: f.path.value.trim() || 'data/tasks.json' };
+    $('#login-error').hidden = true;
+    try {
+      const { data } = await loadRemote(conn);
+      state.conn = conn;
+      state.data = data;
+      localStorage.setItem(CONN_KEY, JSON.stringify(conn));
+      f.token.value = '';
+      showApp();
+      setSync('Up to date');
+    } catch (e) {
+      showLogin(e.message);
+    }
+  });
+
+  function showApp() {
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    const t = today();
+    if (!state.calMonth) state.calMonth = t.slice(0, 7);
+    fillSelects();
+    render();
+  }
+
+  // Refresh when coming back to the tab, so a phone and a laptop stay in sync.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden || !state.conn || !state.data) return;
+    try { state.data = (await loadRemote(state.conn)).data; render(); setSync('Up to date'); } catch (e) { /* keep what we have */ }
+  });
+
+  function fillSelects() {
+    const d = state.data;
+    const catOpts = d.categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    const roomOpts = d.rooms.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
+    $('#f-category').innerHTML = '<option value="">All types</option>' + catOpts;
+    $('#h-category').innerHTML = '<option value="">All types</option>' + catOpts;
+    $('#f-room').innerHTML = '<option value="">All rooms</option>' + roomOpts + '<option value="__none">No room</option>';
+    $('#h-room').innerHTML = '<option value="">All rooms</option>' + roomOpts + '<option value="__none">No room</option>';
+    for (const f of [$('#task-form'), $('#done-form')]) {
+      f.category.innerHTML = catOpts;
+      f.room.innerHTML = '<option value="">No room</option>' + roomOpts;
+    }
+  }
+
+  // ---------- Rendering ----------
+  function render() {
+    if (!state.data) return;
+    renderSummary();
+    $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+    $$('.tab').forEach(s => { s.hidden = s.id !== 'tab-' + state.tab; });
+    if (state.tab === 'list') renderList();
+    if (state.tab === 'calendar') renderCalendar();
+    if (state.tab === 'floorplan') renderFloorplan();
+    if (state.tab === 'history') renderHistory();
+  }
+
+  function renderSummary() {
+    const open = state.data.tasks.filter(t => !t.done);
+    const over = open.filter(t => status(t) === 'overdue').length;
+    const soon = open.filter(t => status(t) === 'soon').length;
+    $('#summary').innerHTML =
+      (over ? `<button class="pill overdue" data-jump="list">${over} overdue</button>` : '') +
+      (soon ? `<button class="pill soon" data-jump="list">${soon} due soon</button>` : '') +
+      `<button class="pill" data-jump="list">${open.length} open</button>`;
+  }
+  $('#summary').addEventListener('click', (e) => { if (e.target.dataset.jump) { state.tab = e.target.dataset.jump; render(); } });
+
+  function taskRow(t) {
+    const st = status(t);
+    const c = cat(t.category);
+    const meta = [
+      `<span class="chip" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span>`,
+      t.room ? `<span>${esc(roomName(t.room))}</span>` : '',
+      `<span>${esc(L.describeRepeat(t.repeat))}</span>`,
+      t.priority ? `<span class="prio p${t.priority}">P${t.priority}</span>` : '',
+      t.source === 'recommended' ? '<span class="tag" title="From the recommended Phoenix maintenance list">Suggested</span>' : '',
+    ].join('');
+    const dueText = L.describeDue(t, today()) + (t.due && !t.done ? `<div class="muted small">${esc(prettyDate(t.due))}</div>` : '');
+    return `<div class="task st-${st}" data-task="${esc(t.id)}">
+      ${t.done ? '<span style="width:30px"></span>' : `<button class="done-btn" data-done="${esc(t.id)}" title="Mark done" aria-label="Mark done">&#10003;</button>`}
+      <div class="t-main"><div class="t-title">${esc(t.title)}</div><div class="t-meta">${meta}</div></div>
+      <div class="t-due">${dueText}</div>
+    </div>`;
+  }
+
+  function renderList() {
+    const q = $('#f-search').value.trim().toLowerCase();
+    const fc = $('#f-category').value, fr = $('#f-room').value, fp = $('#f-priority').value;
+    const showDone = $('#f-showdone').checked;
+    const tasks = state.data.tasks.filter(t =>
+      (!q || (t.title + ' ' + (t.notes || '')).toLowerCase().includes(q)) &&
+      (!fc || t.category === fc) &&
+      (!fr || (fr === '__none' ? !t.room : t.room === fr)) &&
+      (!fp || String(t.priority) === fp) &&
+      (showDone || !t.done));
+    const groups = [
+      ['overdue', 'Overdue'], ['soon', `Due in the next ${soonDays()} days`], ['upcoming', 'Coming up later'],
+      ['nodate', 'To-do list (no date set)'], ['done', 'Finished'],
+    ];
+    const byDue = (a, b) => (a.due || '').localeCompare(b.due || '') || a.title.localeCompare(b.title);
+    const byPrio = (a, b) => (a.priority || 9) - (b.priority || 9) || a.title.localeCompare(b.title);
+    let html = '';
+    for (const [key, label] of groups) {
+      const items = tasks.filter(t => status(t) === key).sort(key === 'nodate' ? byPrio : key === 'done' ? (a, b) => (b.doneDate || '').localeCompare(a.doneDate || '') : byDue);
+      if (!items.length) continue;
+      html += `<div class="group"><h3>${label} <span class="count">${items.length}</span></h3>${items.map(taskRow).join('')}</div>`;
+    }
+    $('#list').innerHTML = html || '<div class="empty">No tasks match. Use "+ Add task" to create one.</div>';
+  }
+  ['#f-search', '#f-category', '#f-room', '#f-priority', '#f-showdone'].forEach(s => $(s).addEventListener('input', renderList));
+
+  // Clicking a task opens the editor; clicking the check mark marks it done.
+  document.addEventListener('click', (e) => {
+    const doneBtn = e.target.closest('[data-done]');
+    if (doneBtn) { e.stopPropagation(); openDone(doneBtn.dataset.done); return; }
+    const row = e.target.closest('[data-task]');
+    if (row) openTask(row.dataset.task);
+  });
+
+  // ----- Calendar -----
+  function renderCalendar() {
+    const [y, m] = state.calMonth.split('-').map(Number);
+    $('#cal-title').textContent = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $$('#cal-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.calMode));
+
+    const first = L.fmt(y, m, 1);
+    const startDow = new Date(y, m - 1, 1).getDay();
+    const gridStart = L.addDays(first, -startDow);
+    const gridEnd = L.addDays(gridStart, 41);
+    const t0 = today();
+
+    const events = {}; // date -> [{label, color, cls, taskId}]
+    const push = (d, ev) => { (events[d] = events[d] || []).push(ev); };
+    const statusColor = { overdue: 'var(--overdue)', soon: 'var(--soon)', upcoming: 'var(--upcoming)', done: 'var(--done)', nodate: 'var(--nodate)' };
+
+    for (const t of state.data.tasks) {
+      const st = status(t);
+      L.occurrencesBetween(t, gridStart, gridEnd).forEach((d, i) => {
+        const isNext = d === t.due;
+        const color = state.calMode === 'type' ? cat(t.category).color : (isNext ? statusColor[st] : statusColor.upcoming);
+        push(d, { label: t.title, color, taskId: t.id, cls: (isNext ? '' : ' future') + (isNext && st === 'overdue' ? ' is-overdue' : '') });
+      });
+    }
+    // Overdue tasks also show on today so they aren't lost in a past month.
+    if (t0 >= gridStart && t0 <= gridEnd) {
+      for (const t of state.data.tasks) {
+        if (status(t) === 'overdue' && t.due < gridStart) {
+          push(t0, { label: 'Late: ' + t.title, color: state.calMode === 'type' ? cat(t.category).color : statusColor.overdue, taskId: t.id, cls: ' is-overdue' });
+        }
+      }
+    }
+    for (const h of state.data.history) {
+      if (h.date < gridStart || h.date > gridEnd) continue;
+      push(h.date, { label: h.title, color: state.calMode === 'type' ? cat(h.category).color : statusColor.done, histId: h.id, cls: ' is-done' });
+    }
+
+    let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => `<div class="dow">${d}</div>`).join('');
+    for (let i = 0; i < 42; i++) {
+      const d = L.addDays(gridStart, i);
+      const evs = events[d] || [];
+      const cls = ['day', d.slice(0, 7) !== state.calMonth ? 'other' : '', d === t0 ? 'today' : ''].join(' ');
+      const shown = evs.slice(0, 4).map(ev =>
+        `<div class="ev${ev.cls}" style="--c:${esc(ev.color)}" ${ev.taskId ? `data-task="${esc(ev.taskId)}"` : `data-hist="${esc(ev.histId)}"`} title="${esc(ev.label)}">${esc(ev.label)}</div>`).join('');
+      const more = evs.length > 4 ? `<div class="ev-more">+${evs.length - 4} more</div>` : '';
+      html += `<div class="${cls}" data-date="${d}"><div class="num">${L.parse(d).d}</div>${shown}${more}</div>`;
+    }
+    $('#calendar').innerHTML = html;
+
+    $('#cal-legend').innerHTML = state.calMode === 'type'
+      ? state.data.categories.map(c => `<span><i class="sw" style="--c:${esc(c.color)}"></i>${esc(c.name)}</span>`).join('')
+      : [['overdue', 'Overdue'], ['soon', 'Due soon'], ['upcoming', 'Upcoming'], ['done', 'Done']].map(([k, n]) => `<span><i class="sw st-${k}"></i>${n}</span>`).join('');
+  }
+  function shiftMonth(n) {
+    const [y, m] = state.calMonth.split('-').map(Number);
+    state.calMonth = L.addMonths(L.fmt(y, m, 1), n).slice(0, 7);
+    renderCalendar();
+  }
+  $('#cal-prev').addEventListener('click', () => shiftMonth(-1));
+  $('#cal-next').addEventListener('click', () => shiftMonth(1));
+  $('#cal-today').addEventListener('click', () => { state.calMonth = today().slice(0, 7); renderCalendar(); });
+  $('#cal-mode').addEventListener('click', (e) => { if (e.target.dataset.mode) { state.calMode = e.target.dataset.mode; renderCalendar(); } });
+  $('#calendar').addEventListener('click', (e) => {
+    const h = e.target.closest('[data-hist]');
+    if (h) { state.tab = 'history'; $('#h-search').value = ''; render(); const el = $(`[data-hist-row="${CSS.escape(h.dataset.hist)}"]`); if (el) el.scrollIntoView({ block: 'center' }); }
+  });
+
+  // ----- Floorplan -----
+  function roomTasks(id) { return state.data.tasks.filter(t => !t.done && (t.room || '') === (id || '')); }
+  function roomState(id) {
+    const ts = roomTasks(id).map(status);
+    if (ts.includes('overdue')) return 'overdue';
+    if (ts.includes('soon')) return 'soon';
+    if (ts.includes('nodate')) return 'open';
+    return 'clear';
+  }
+  const roomFill = { overdue: '#f6caca', soon: '#fbe6a8', open: '#e4e9ef', clear: '#e7f6ed' };
+
+  function renderFloorplan() {
+    const rooms = state.data.rooms;
+    const floors = [...new Set(rooms.filter(r => r.floor && r.w).map(r => r.floor))];
+    if (!floors.includes(state.floor)) state.floor = floors[0];
+    $('#fp-floor').innerHTML = floors.map(f => `<button data-floor="${esc(f)}" class="${f === state.floor ? 'active' : ''}">${esc(f)}</button>`).join('');
+
+    const outsideIds = ['backyard', 'frontyard'];
+    let svg = '';
+    for (const r of rooms.filter(r => r.floor === state.floor && r.w)) {
+      const n = roomTasks(r.id).length;
+      const st = roomState(r.id);
+      const outside = outsideIds.includes(r.id) || /yard|patio|deck/i.test(r.name);
+      svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
+        <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
+        <text x="${r.x + 12}" y="${r.y + 28}">${esc(r.name)}</text>
+        ${n ? `<text class="badge" x="${r.x + 12}" y="${r.y + 50}">${n} task${n > 1 ? 's' : ''}</text>` : ''}
+      </g>`;
+    }
+    $('#floorplan').innerHTML = svg;
+
+    const others = rooms.filter(r => !r.floor || !r.w);
+    const noRoom = roomTasks('').length;
+    $('#fp-other').innerHTML = '<span class="muted small" style="align-self:center">Not on the map:</span>' +
+      others.map(r => `<button data-room="${esc(r.id)}" class="${state.room === r.id ? 'selected' : ''}"><i class="sw st-${roomState(r.id)}"></i>${esc(r.name)} (${roomTasks(r.id).length})</button>`).join('') +
+      `<button data-room="__none" class="${state.room === '__none' ? 'selected' : ''}"><i class="sw st-${roomState('')}"></i>No room: vehicles, finances, etc. (${noRoom})</button>`;
+
+    $('#btn-guide').hidden = !(state.data.guides && state.data.guides.watering);
+    renderRoomPanel();
+  }
+
+  function openGuide() {
+    const g = state.data.guides.watering;
+    const safeUrl = u => (/^https:\/\//.test(u) ? u : '#');
+    $('#guide').innerHTML = `<h2>${esc(g.title)}</h2>
+      <p class="muted small">Days between waterings for established plants.</p>
+      <div class="guide-wrap"><table>
+        <tr><th>Plant</th>${g.seasons.map(x => `<th>${esc(x)}</th>`).join('')}<th>Water this deep</th></tr>
+        ${g.rows.map(r => `<tr><td><b>${esc(r.plant)}</b></td>${r.days.map(x => `<td>${esc(x)}</td>`).join('')}<td>${esc(r.depth)}</td></tr>`).join('')}
+      </table></div>
+      <h3>How much water</h3>
+      <ul><li><b>Shrubs:</b> ${esc(g.gallons.shrubs)}</li><li><b>Trees:</b> ${esc(g.gallons.trees)}</li><li>${esc(g.gallons.runtime)}</li></ul>
+      <h3>Good to know</h3><ul>${g.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+      <h3>Sources</h3><ul class="small">${g.sources.map(x => `<li><a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">${esc(x.name)}</a></li>`).join('')}</ul>`;
+    $('#dlg-guide').showModal();
+  }
+  $('#btn-guide').addEventListener('click', openGuide);
+  function renderRoomPanel() {
+    const panel = $('#fp-panel');
+    if (!state.room) { panel.innerHTML = '<h3>Pick a room</h3><p class="muted">Click any room or yard to see its open tasks and past work.</p>'; return; }
+    const id = state.room === '__none' ? '' : state.room;
+    const name = id ? roomName(id) : 'No room';
+    const open = roomTasks(id).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.priority || 9) - (b.priority || 9));
+    const hist = state.data.history.filter(h => (h.room || '') === id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+    panel.innerHTML = `<h3>${esc(name)}</h3>
+      ${open.length ? open.map(taskRow).join('') : '<p class="muted">Nothing open here.</p>'}
+      <button class="primary" id="fp-add" style="margin-top:8px">+ Add task here</button>
+      ${hist.length ? `<h4>Recent work</h4>${hist.map(h => `<div class="small"><b>${esc(h.date)}</b> ${esc(h.title)}</div>`).join('')}` : ''}`;
+    $('#fp-add').addEventListener('click', () => openTask(null, { room: id }));
+  }
+  document.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-room]');
+    if (r) { state.room = r.dataset.room; renderFloorplan(); return; }
+    const f = e.target.closest('[data-floor]');
+    if (f) { state.floor = f.dataset.floor; state.room = null; renderFloorplan(); }
+  });
+
+  // ----- History -----
+  function renderHistory() {
+    const q = $('#h-search').value.trim().toLowerCase();
+    const fc = $('#h-category').value, fr = $('#h-room').value;
+    const items = state.data.history.filter(h =>
+      (!q || (h.title + ' ' + (h.note || '')).toLowerCase().includes(q)) &&
+      (!fc || h.category === fc) &&
+      (!fr || (fr === '__none' ? !h.room : h.room === fr))
+    ).sort((a, b) => b.date.localeCompare(a.date));
+    let html = '', year = '';
+    for (const h of items) {
+      if (h.date.slice(0, 4) !== year) { year = h.date.slice(0, 4); html += `<div class="year">${year}</div>`; }
+      const c = cat(h.category);
+      html += `<div class="hist" data-hist-row="${esc(h.id)}">
+        <div class="h-date">${esc(prettyDate(h.date))}</div>
+        <div class="h-main"><div class="t-title"><b>${esc(h.title)}</b></div>
+          <div class="t-meta small muted"><span class="chip" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span> ${h.room ? esc(roomName(h.room)) : ''} ${h.cost ? ' · $' + esc(h.cost) : ''}</div>
+          ${h.note ? `<div class="h-note">${esc(h.note)}</div>` : ''}</div>
+        <button class="h-del" data-del-hist="${esc(h.id)}" title="Remove this entry" aria-label="Remove entry">&#10005;</button>
+      </div>`;
+    }
+    $('#history').innerHTML = html || '<div class="empty">No history yet. When you mark tasks done they show up here. Use "+ Log past work" to record older jobs, like when the air conditioner was replaced.</div>';
+  }
+  ['#h-search', '#h-category', '#h-room'].forEach(s => $(s).addEventListener('input', renderHistory));
+  $('#history').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-del-hist]');
+    if (!b) return;
+    const h = state.data.history.find(x => x.id === b.dataset.delHist);
+    if (!h || !confirm(`Remove "${h.title}" on ${h.date} from history?`)) return;
+    commit(`Remove history: ${h.title}`, d => { d.history = d.history.filter(x => x.id !== h.id); });
+  });
+
+  // ---------- Tabs ----------
+  $('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (b) { state.tab = b.dataset.tab; render(); }
+  });
+
+  // ---------- Dialogs ----------
+  $$('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+
+  let editingId = null;
+  function openTask(id, defaults) {
+    const f = $('#task-form');
+    const t = id ? state.data.tasks.find(x => x.id === id) : null;
+    if (id && !t) return;
+    editingId = id;
+    const v = Object.assign({ title: '', category: state.data.categories[0].id, room: '', priority: '', due: '', repeat: null, notes: '' }, defaults || {}, t || {});
+    $('#task-form-title').textContent = t ? 'Edit task' : 'New task';
+    f.title.value = v.title;
+    f.category.value = v.category;
+    f.room.value = v.room || '';
+    f.priority.value = v.priority ? String(v.priority) : '';
+    f.due.value = v.due || '';
+    f.repeats.checked = !!v.repeat;
+    f.every.value = v.repeat ? v.repeat.every : 6;
+    f.unit.value = v.repeat ? v.repeat.unit : 'months';
+    f.from.value = v.repeat ? v.repeat.from : 'schedule';
+    f.notes.value = v.notes || '';
+    $('#task-delete').hidden = !t;
+    toggleRepeat();
+    $('#dlg-task').showModal();
+  }
+  function toggleRepeat() { $('.repeat-fields').hidden = !$('#task-form').repeats.checked; }
+  $('#task-form').repeats.addEventListener('change', toggleRepeat);
+
+  $('#task-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const repeat = f.repeats.checked ? { every: Math.max(1, parseInt(f.every.value, 10) || 1), unit: f.unit.value, from: f.from.value } : null;
+    if (repeat && !f.due.value) { toast('Repeating tasks need a next due date.', true); return; }
+    const fields = {
+      title: f.title.value.trim(), category: f.category.value, room: f.room.value || null,
+      priority: f.priority.value ? Number(f.priority.value) : null, due: f.due.value || null, repeat, notes: f.notes.value.trim(),
+    };
+    const id = editingId;
+    $('#dlg-task').close();
+    if (id) {
+      commit(`Edit task: ${fields.title}`, d => {
+        const t = d.tasks.find(x => x.id === id);
+        if (!t) return;
+        const scheduleChanged = JSON.stringify(t.repeat) !== JSON.stringify(repeat) || t.due !== fields.due;
+        Object.assign(t, fields);
+        if (repeat && repeat.from === 'schedule' && (scheduleChanged || !t.start)) t.start = fields.due;
+        if (!repeat) delete t.start;
+      });
+    } else {
+      const t = Object.assign({ id: L.newId('t'), done: false, createdAt: today() }, fields);
+      if (repeat && repeat.from === 'schedule') t.start = fields.due;
+      commit(`Add task: ${fields.title}`, d => { d.tasks.push(t); });
+    }
+  });
+
+  $('#task-delete').addEventListener('click', () => {
+    const t = state.data.tasks.find(x => x.id === editingId);
+    if (!t || !confirm(`Delete "${t.title}"? Its past history stays in the History tab.`)) return;
+    $('#dlg-task').close();
+    commit(`Delete task: ${t.title}`, d => { d.tasks = d.tasks.filter(x => x.id !== t.id); });
+  });
+
+  $('#btn-add').addEventListener('click', () => openTask(null));
+
+  // Mark done, or log past work (when no task id).
+  let doneId = null;
+  function openDone(id) {
+    const f = $('#done-form');
+    doneId = id;
+    const t = id ? state.data.tasks.find(x => x.id === id) : null;
+    $('#done-title').textContent = t ? 'Mark done' : 'Log past work';
+    $('#done-sub').textContent = t ? t.title + (t.repeat ? ` (next one will be scheduled automatically)` : '') : 'Record a job that was done, like "Air conditioner replaced".';
+    $('.log-only').hidden = !!t;
+    f.title.required = !t;
+    f.title.value = '';
+    f.category.value = state.data.categories[0].id;
+    f.room.value = '';
+    f.date.value = today();
+    f.cost.value = '';
+    f.note.value = '';
+    $('#dlg-done').showModal();
+  }
+  $('#btn-log').addEventListener('click', () => openDone(null));
+
+  $('#done-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const date = f.date.value;
+    const note = f.note.value.trim();
+    const cost = f.cost.value.trim().replace(/^\$/, '');
+    const id = doneId;
+    $('#dlg-done').close();
+    if (id) {
+      const title = (state.data.tasks.find(x => x.id === id) || {}).title;
+      commit(`Done: ${title}`, d => {
+        const t = d.tasks.find(x => x.id === id);
+        if (!t) return;
+        d.history.push({ id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date, note, cost: cost || null });
+        if (t.repeat) {
+          t.due = L.nextDueAfterCompletion(t, date);
+          if (t.repeat.from === 'completion') t.start = t.due;
+        } else {
+          t.done = true;
+          t.doneDate = date;
+        }
+      }).then(ok => { if (ok) toast('Nice work! Marked done.'); });
+    } else {
+      const entry = { id: L.newId('h'), taskId: null, title: f.title.value.trim(), category: f.category.value, room: f.room.value || null, date, note, cost: cost || null };
+      commit(`Log: ${entry.title}`, d => { d.history.push(entry); });
+    }
+  });
+
+  // Settings
+  $('#btn-settings').addEventListener('click', () => {
+    const f = $('#settings-form');
+    const s = state.data.settings || {};
+    f.dueSoonDays.value = s.dueSoonDays || L.DUE_SOON_DAYS;
+    f.reminderDaysAhead.value = s.reminderDaysAhead || 7;
+    $('#settings-conn').textContent = `Connected to ${state.conn.repo} (${state.conn.path} on ${state.conn.branch}).`;
+    $('#dlg-settings').showModal();
+  });
+  $('#settings-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const vals = { dueSoonDays: Math.max(1, parseInt(f.dueSoonDays.value, 10) || 14), reminderDaysAhead: Math.max(1, parseInt(f.reminderDaysAhead.value, 10) || 7) };
+    $('#dlg-settings').close();
+    commit('Update settings', d => { d.settings = Object.assign({}, d.settings, vals); });
+  });
+  $('#btn-logout').addEventListener('click', () => {
+    if (!confirm('Remove the access key from this device? You will need to paste it again to unlock.')) return;
+    localStorage.removeItem(CONN_KEY);
+    state.conn = null; state.data = null;
+    $('#dlg-settings').close();
+    showLogin();
+  });
+
+  start();
+})();
