@@ -62,7 +62,10 @@
           </select>
           <label class="check"><input id="f-showdone" type="checkbox"> Show finished</label>
         </div>
-        <div id="list"></div>
+        <div class="list-layout">
+          <div id="list"></div>
+          <aside id="nodate" class="nodate-panel"></aside>
+        </div>
       </section>
 
       <section id="tab-calendar" class="tab" hidden>
@@ -128,9 +131,10 @@
         </label>
         <label>Next due date <input name="due" type="date"></label>
       </div>
-      <fieldset>
+      <fieldset id="repeat-normal">
         <legend>Repeats?</legend>
         <label class="check"><input type="checkbox" name="repeats"> Yes, this task repeats</label>
+        <p class="muted small repeat-fields">Monthly and longer repeats are due on the last day of the month.</p>
         <div class="row repeat-fields">
           <label>Every <input name="every" type="number" min="1" value="6"></label>
           <label>&nbsp;<select name="unit"><option value="days">days</option><option value="weeks">weeks</option><option value="months" selected>months</option><option value="years">years</option></select></label>
@@ -141,6 +145,10 @@
             </select>
           </label>
         </div>
+      </fieldset>
+      <fieldset id="repeat-seasonal" hidden>
+        <legend>Seasonal schedule</legend>
+        <p class="small" id="seasonal-text"></p>
       </fieldset>
       <label>Notes <textarea name="notes" rows="3"></textarea></label>
       <div class="dlg-actions">

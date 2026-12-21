@@ -216,7 +216,7 @@
     const meta = [
       `<span class="chip" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span>`,
       t.room ? `<span>${esc(roomName(t.room))}</span>` : '',
-      `<span>${esc(L.describeRepeat(t.repeat))}</span>`,
+      `<span>${esc(L.describeRepeat(t.repeat, today()))}</span>`,
       t.priority ? `<span class="prio p${t.priority}">P${t.priority}</span>` : '',
       t.source === 'recommended' ? '<span class="tag" title="From the recommended Phoenix maintenance list">Suggested</span>' : '',
     ].join('');
@@ -238,19 +238,43 @@
       (!fr || (fr === '__none' ? !t.room : t.room === fr)) &&
       (!fp || String(t.priority) === fp) &&
       (showDone || !t.done));
+    const t0 = today();
+    const monthOut = L.diffDays(t0, L.addMonths(t0, 1));
+    const bucket = (t) => {
+      if (t.done) return 'done';
+      if (!t.due) return 'nodate';
+      const days = L.diffDays(t0, t.due);
+      if (days < 0) return 'overdue';
+      if (days <= 7) return 'week';
+      if (days <= 14) return 'twoweeks';
+      if (days <= monthOut) return 'month';
+      return 'later';
+    };
     const groups = [
-      ['overdue', 'Overdue'], ['soon', `Due in the next ${soonDays()} days`], ['upcoming', 'Coming up later'],
-      ['nodate', 'To-do list (no date set)'], ['done', 'Finished'],
+      ['overdue', 'Overdue'], ['week', 'Due in the next 7 days'], ['twoweeks', 'Due in 8 to 14 days'],
+      ['month', 'Due within a month'], ['later', 'Coming up later'], ['done', 'Finished'],
     ];
     const byDue = (a, b) => (a.due || '').localeCompare(b.due || '') || a.title.localeCompare(b.title);
     const byPrio = (a, b) => (a.priority || 9) - (b.priority || 9) || a.title.localeCompare(b.title);
+    const byDone = (a, b) => (b.doneDate || '').localeCompare(a.doneDate || '');
     let html = '';
     for (const [key, label] of groups) {
-      const items = tasks.filter(t => status(t) === key).sort(key === 'nodate' ? byPrio : key === 'done' ? (a, b) => (b.doneDate || '').localeCompare(a.doneDate || '') : byDue);
+      const items = tasks.filter(t => bucket(t) === key).sort(key === 'done' ? byDone : byDue);
       if (!items.length) continue;
-      html += `<div class="group"><h3>${label} <span class="count">${items.length}</span></h3>${items.map(taskRow).join('')}</div>`;
+      html += `<div class="group g-${key}"><h3>${label} <span class="count">${items.length}</span></h3>${items.map(taskRow).join('')}</div>`;
     }
-    $('#list').innerHTML = html || '<div class="empty">No tasks match. Use "+ Add task" to create one.</div>';
+    $('#list').innerHTML = html || '<div class="empty">Nothing with a due date matches.</div>';
+
+    // To-do items without a date get their own panel, sorted by priority.
+    const nodate = tasks.filter(t => bucket(t) === 'nodate').sort(byPrio);
+    let nd = '';
+    for (const p of [1, 2, 3, 4, null]) {
+      const items = nodate.filter(t => (t.priority || null) === p);
+      if (!items.length) continue;
+      nd += `<h4>${p ? 'P' + p : 'No priority'} <span class="count">${items.length}</span></h4>${items.map(taskRow).join('')}`;
+    }
+    $('#nodate').innerHTML = `<h3>No date set <span class="count">${nodate.length}</span></h3>` +
+      (nd || '<p class="muted small">Nothing here. Tasks without a due date show up in this panel.</p>');
   }
   ['#f-search', '#f-category', '#f-room', '#f-priority', '#f-showdone'].forEach(s => $(s).addEventListener('input', renderList));
 
@@ -465,6 +489,10 @@
     f.unit.value = v.repeat ? v.repeat.unit : 'months';
     f.from.value = v.repeat ? v.repeat.from : 'schedule';
     f.notes.value = v.notes || '';
+    const seasonal = !!(v.repeat && v.repeat.seasons);
+    $('#repeat-normal').hidden = seasonal;
+    $('#repeat-seasonal').hidden = !seasonal;
+    $('#seasonal-text').textContent = seasonal ? L.describeSeasons(v.repeat) : '';
     $('#task-delete').hidden = !t;
     toggleRepeat();
     $('#dlg-task').showModal();
@@ -475,8 +503,12 @@
   $('#task-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const repeat = f.repeats.checked ? { every: Math.max(1, parseInt(f.every.value, 10) || 1), unit: f.unit.value, from: f.from.value } : null;
+    const existing = editingId ? state.data.tasks.find(x => x.id === editingId) : null;
+    const seasonal = existing && existing.repeat && existing.repeat.seasons ? existing.repeat : null;
+    const repeat = seasonal || (f.repeats.checked ? { every: Math.max(1, parseInt(f.every.value, 10) || 1), unit: f.unit.value, from: f.from.value } : null);
     if (repeat && !f.due.value) { toast('Repeating tasks need a next due date.', true); return; }
+    // Monthly-or-longer repeats are due on the last day of the month.
+    if (L.snapsToMonthEnd(repeat)) f.due.value = L.endOfMonth(f.due.value);
     const fields = {
       title: f.title.value.trim(), category: f.category.value, room: f.room.value || null,
       priority: f.priority.value ? Number(f.priority.value) : null, due: f.due.value || null, repeat, notes: f.notes.value.trim(),
