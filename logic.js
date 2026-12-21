@@ -237,7 +237,23 @@
     return r.seasons.map(x => `${x.label ? x.label + ' (' : ''}${x.months.map(m => MONTHS[m - 1]).join(', ')}${x.label ? ')' : ''}: ${describeEvery(x.every, x.unit)}, by ${day}`).join('. ') + '.';
   }
 
+  // Default due date for a new task by priority: P1 one week, P2 two weeks, P3 one month, P4 none.
+  function defaultDueForPriority(priority, today) {
+    switch (Number(priority)) {
+      case 1: return addDays(today, 7);
+      case 2: return addDays(today, 14);
+      case 3: return addMonths(today, 1);
+      default: return null;
+    }
+  }
+
+  // Skipping a repeat moves it to the occurrence after its current due date.
+  function nextDueAfterSkip(task) {
+    return nextDueAfterCompletion(task, task.due);
+  }
+
   const api = {
+    defaultDueForPriority, nextDueAfterSkip,
     DUE_SOON_DAYS, todayStr, addDays, addMonths, addInterval, diffDays, daysInMonth,
     endOfMonth, snapsToMonthEnd, nextSeasonal, seasonFor, describeSeasons, dayOfWeek,
     nextOccurrenceAfter, nextDueAfterCompletion, occurrencesBetween, statusOf,
