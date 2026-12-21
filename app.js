@@ -29,6 +29,9 @@
   function cat(id) { return state.data.categories.find(c => c.id === id) || { id: '', name: 'Other', color: '#8a96a3' }; }
   function room(id) { return state.data.rooms.find(r => r.id === id); }
   function roomName(id) { const r = room(id); return r ? r.name : 'No room'; }
+  // A task can also belong to extra rooms (e.g. watering trees in both yards).
+  function roomsOf(t) { return [t.room].concat(t.alsoRooms || []).filter(Boolean); }
+  function inRoom(t, id) { return id ? roomsOf(t).includes(id) : roomsOf(t).length === 0; }
   function prettyDate(d) {
     const p = L.parse(d);
     return new Date(p.y, p.m - 1, p.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -193,8 +196,7 @@
     renderSummary();
     $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
     $$('.tab').forEach(s => { s.hidden = s.id !== 'tab-' + state.tab; });
-    if (state.tab === 'list') renderList();
-    if (state.tab === 'calendar') renderCalendar();
+    if (state.tab === 'list') { renderList(); renderCalendar(); }
     if (state.tab === 'floorplan') renderFloorplan();
     if (state.tab === 'history') renderHistory();
   }
@@ -215,13 +217,13 @@
     const c = cat(t.category);
     const meta = [
       `<span class="chip" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span>`,
-      t.room ? `<span>${esc(roomName(t.room))}</span>` : '',
+      roomsOf(t).length ? `<span>${esc(roomsOf(t).map(roomName).join(' & '))}</span>` : '',
       `<span>${esc(L.describeRepeat(t.repeat, today()))}</span>`,
       t.priority ? `<span class="prio p${t.priority}">P${t.priority}</span>` : '',
       t.source === 'recommended' ? '<span class="tag" title="From the recommended Phoenix maintenance list">Suggested</span>' : '',
     ].join('');
     const dueText = L.describeDue(t, today()) + (t.due && !t.done ? `<div class="muted small">${esc(prettyDate(t.due))}</div>` : '');
-    return `<div class="task st-${st}" data-task="${esc(t.id)}">
+    return `<div class="task st-${st}" data-task="${esc(t.id)}" data-due="${esc(t.due || '')}">
       ${t.done ? '<span style="width:30px"></span>' : `<button class="done-btn" data-done="${esc(t.id)}" title="Mark done" aria-label="Mark done">&#10003;</button>`}
       <div class="t-main"><div class="t-title">${esc(t.title)}</div><div class="t-meta">${meta}</div></div>
       <div class="t-due">${dueText}</div>
@@ -235,7 +237,7 @@
     const tasks = state.data.tasks.filter(t =>
       (!q || (t.title + ' ' + (t.notes || '')).toLowerCase().includes(q)) &&
       (!fc || t.category === fc) &&
-      (!fr || (fr === '__none' ? !t.room : t.room === fr)) &&
+      (!fr || (fr === '__none' ? inRoom(t, '') : inRoom(t, fr))) &&
       (!fp || String(t.priority) === fp) &&
       (showDone || !t.done));
     const t0 = today();
@@ -339,6 +341,18 @@
       ? state.data.categories.map(c => `<span><i class="sw" style="--c:${esc(c.color)}"></i>${esc(c.name)}</span>`).join('')
       : [['overdue', 'Overdue'], ['soon', 'Due soon'], ['upcoming', 'Upcoming'], ['done', 'Done']].map(([k, n]) => `<span><i class="sw st-${k}"></i>${n}</span>`).join('');
   }
+  // Scroll the list to the first task due on or after a date.
+  function jumpToDate(d) {
+    const rows = $$('#list .task[data-due]').filter(r => r.dataset.due && r.dataset.due >= d);
+    rows.sort((a, b) => a.dataset.due.localeCompare(b.dataset.due));
+    const row = rows[0];
+    if (!row) { toast('Nothing due on or after that day.'); return; }
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $$('#list .task.flash').forEach(r => r.classList.remove('flash'));
+    $$(`#list .task[data-due="${row.dataset.due}"]`).forEach(r => r.classList.add('flash'));
+    setTimeout(() => $$('#list .task.flash').forEach(r => r.classList.remove('flash')), 2000);
+  }
+
   function shiftMonth(n) {
     const [y, m] = state.calMonth.split('-').map(Number);
     state.calMonth = L.addMonths(L.fmt(y, m, 1), n).slice(0, 7);
@@ -349,12 +363,17 @@
   $('#cal-today').addEventListener('click', () => { state.calMonth = today().slice(0, 7); renderCalendar(); });
   $('#cal-mode').addEventListener('click', (e) => { if (e.target.dataset.mode) { state.calMode = e.target.dataset.mode; renderCalendar(); } });
   $('#calendar').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-task],[data-hist]')) {
+      const day = e.target.closest('[data-date]');
+      if (day) jumpToDate(day.dataset.date);
+      return;
+    }
     const h = e.target.closest('[data-hist]');
     if (h) { state.tab = 'history'; $('#h-search').value = ''; render(); const el = $(`[data-hist-row="${CSS.escape(h.dataset.hist)}"]`); if (el) el.scrollIntoView({ block: 'center' }); }
   });
 
   // ----- Floorplan -----
-  function roomTasks(id) { return state.data.tasks.filter(t => !t.done && (t.room || '') === (id || '')); }
+  function roomTasks(id) { return state.data.tasks.filter(t => !t.done && inRoom(t, id || '')); }
   function roomState(id) {
     const ts = roomTasks(id).map(status);
     if (ts.includes('overdue')) return 'overdue';

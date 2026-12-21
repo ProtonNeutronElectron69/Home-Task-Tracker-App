@@ -55,8 +55,13 @@ main { padding: 16px 18px 40px; max-width: 1200px; margin: 0 auto; }
 .filters select { width: auto; }
 
 /* List */
-.list-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 16px; align-items: start; }
-.nodate-panel { background: #eef2f6; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.tasks-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 18px; align-items: start; }
+.tasks-right { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; padding-bottom: 8px; }
+.tasks-right .cal-head h2 { min-width: 0; font-size: 18px; }
+.tasks-right .calendar .day { min-height: 76px; cursor: pointer; }
+.tasks-right .calendar .day:hover { background: #f4f8fd; }
+.task.flash { box-shadow: 0 0 0 3px var(--accent); }
+.nodate-panel { background: #eef2f6; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-top: 12px; }
 .nodate-panel h3 { margin: 0 0 8px; font-size: 15px; color: var(--brand); display: flex; gap: 8px; align-items: center; }
 .nodate-panel h4 { margin: 12px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; display: flex; gap: 8px; align-items: center; }
 .nodate-panel .count, .nodate-panel h4 .count { background: #fff; border-radius: 999px; padding: 0 8px; font-size: 12px; }
@@ -167,9 +172,15 @@ dialog legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d2733; color: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 50; max-width: 90vw; }
 .toast.err { background: var(--overdue); }
 
-@media (max-width: 900px) {
-  .list-layout { grid-template-columns: 1fr; }
-  .nodate-panel { position: static; max-height: none; }
+@media (max-width: 1000px) {
+  .tasks-layout { display: flex; flex-direction: column; }
+  .tasks-right { display: contents; }
+  .tasks-left { order: 1; }
+  .nodate-panel { order: 2; }
+  .tasks-right .calendar .day { min-height: 44px; }
+  .tasks-right .calendar .ev { font-size: 0; height: 6px; padding: 0; border-radius: 3px; }
+  .tasks-right .calendar .ev-more { display: none; }
+  .tasks-right .seg { display: none; }
 }
 @media (max-width: 760px) {
   .fp-wrap { grid-template-columns: 1fr; }
