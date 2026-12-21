@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Home Task Tracker</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#1f3a5f">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login screen: shown until this device has a GitHub key saved. -->
+  <section id="login" class="login" hidden>
+    <div class="login-card">
+      <h1>Home Task Tracker</h1>
+      <p>This app keeps your tasks in your <b>private</b> GitHub repository. Paste your access key once on each device to unlock it.</p>
+      <form id="login-form">
+        <label>Private repository <input name="repo" placeholder="YourName/Home-Task-Tracker" required></label>
+        <label>Access key (token) <input name="token" type="password" placeholder="github_pat_..." required autocomplete="off"></label>
+        <details>
+          <summary>Advanced</summary>
+          <label>Branch <input name="branch" value="main"></label>
+          <label>Data file <input name="path" value="data/tasks.json"></label>
+        </details>
+        <button type="submit" class="primary">Unlock</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+      <p class="muted small">The key is saved only in this browser. Nothing about your house is stored on this website.</p>
+    </div>
+  </section>
+
+  <!-- Main app -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">Home Task Tracker</div>
+      <div class="summary" id="summary"></div>
+      <div class="actions">
+        <span id="sync" class="sync"></span>
+        <button id="btn-add" class="primary">+ Add task</button>
+        <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">&#9881;</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="list" class="active">List</button>
+      <button role="tab" data-tab="calendar">Calendar</button>
+      <button role="tab" data-tab="floorplan">Floorplan</button>
+      <button role="tab" data-tab="history">History</button>
+    </nav>
+
+    <main>
+      <section id="tab-list" class="tab">
+        <div class="filters">
+          <input id="f-search" type="search" placeholder="Search tasks">
+          <select id="f-category"><option value="">All types</option></select>
+          <select id="f-room"><option value="">All rooms</option></select>
+          <select id="f-priority">
+            <option value="">All priorities</option>
+            <option value="1">P1</option><option value="2">P2</option><option value="3">P3</option><option value="4">P4</option>
+          </select>
+          <label class="check"><input id="f-showdone" type="checkbox"> Show finished</label>
+        </div>
+        <div id="list"></div>
+      </section>
+
+      <section id="tab-calendar" class="tab" hidden>
+        <div class="cal-head">
+          <button id="cal-prev" class="icon" aria-label="Previous month">&#8249;</button>
+          <h2 id="cal-title"></h2>
+          <button id="cal-next" class="icon" aria-label="Next month">&#8250;</button>
+          <button id="cal-today">Today</button>
+          <div class="seg" id="cal-mode">
+            <button data-mode="type" class="active">Color by type</button>
+            <button data-mode="status">Color by status</button>
+          </div>
+        </div>
+        <div id="cal-legend" class="legend"></div>
+        <div id="calendar" class="calendar"></div>
+        <p class="muted small">Dotted items are future repeats. Items with a check mark were completed on that day.</p>
+      </section>
+
+      <section id="tab-floorplan" class="tab" hidden>
+        <div class="fp-head">
+          <div class="seg" id="fp-floor"></div>
+          <button id="btn-guide" hidden>Watering guide</button>
+          <div class="legend">
+            <span><i class="sw st-overdue"></i>Overdue</span>
+            <span><i class="sw st-soon"></i>Due soon</span>
+            <span><i class="sw st-open"></i>Open to-dos</span>
+            <span><i class="sw st-clear"></i>All clear</span>
+          </div>
+        </div>
+        <div class="fp-wrap">
+          <svg id="floorplan" viewBox="0 0 1000 800" role="img" aria-label="House floorplan"></svg>
+          <aside id="fp-panel" class="fp-panel"></aside>
+        </div>
+        <div id="fp-other" class="fp-other"></div>
+      </section>
+
+      <section id="tab-history" class="tab" hidden>
+        <div class="filters">
+          <input id="h-search" type="search" placeholder="Search history, e.g. air conditioner">
+          <select id="h-category"><option value="">All types</option></select>
+          <select id="h-room"><option value="">All rooms</option></select>
+          <button id="btn-log" class="primary">+ Log past work</button>
+        </div>
+        <div id="history"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Task editor -->
+  <dialog id="dlg-task">
+    <form method="dialog" id="task-form">
+      <h2 id="task-form-title">Task</h2>
+      <label>What needs doing <input name="title" required></label>
+      <div class="row">
+        <label>Type <select name="category"></select></label>
+        <label>Room or area <select name="room"></select></label>
+      </div>
+      <div class="row">
+        <label>Priority
+          <select name="priority">
+            <option value="">None</option><option value="1">P1 (urgent)</option><option value="2">P2</option><option value="3">P3</option><option value="4">P4 (someday)</option>
+          </select>
+        </label>
+        <label>Next due date <input name="due" type="date"></label>
+      </div>
+      <fieldset>
+        <legend>Repeats?</legend>
+        <label class="check"><input type="checkbox" name="repeats"> Yes, this task repeats</label>
+        <div class="row repeat-fields">
+          <label>Every <input name="every" type="number" min="1" value="6"></label>
+          <label>&nbsp;<select name="unit"><option value="days">days</option><option value="weeks">weeks</option><option value="months" selected>months</option><option value="years">years</option></select></label>
+          <label>Next one is counted from
+            <select name="from">
+              <option value="schedule">the schedule (e.g. every June and December)</option>
+              <option value="completion">the day I finish it</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+      <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <div class="dlg-actions">
+        <button type="button" id="task-delete" class="danger">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Mark done / log past work -->
+  <dialog id="dlg-done">
+    <form method="dialog" id="done-form">
+      <h2 id="done-title">Mark done</h2>
+      <p id="done-sub" class="muted"></p>
+      <div class="log-only">
+        <label>What was done <input name="title"></label>
+        <div class="row">
+          <label>Type <select name="category"></select></label>
+          <label>Room or area <select name="room"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>Date done <input name="date" type="date" required></label>
+        <label>Cost (optional) <input name="cost" inputmode="decimal" placeholder="$"></label>
+      </div>
+      <label>Notes (who did it, parts used, etc.) <textarea name="note" rows="3"></textarea></label>
+      <div class="dlg-actions">
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="dlg-settings">
+    <form method="dialog" id="settings-form">
+      <h2>Settings</h2>
+      <p class="muted small" id="settings-conn"></p>
+      <div class="row">
+        <label>"Due soon" means within <input name="dueSoonDays" type="number" min="1"> days</label>
+        <label>Email reminders look ahead <input name="reminderDaysAhead" type="number" min="1"> days</label>
+      </div>
+      <div class="dlg-actions">
+        <button type="button" id="btn-logout" class="danger">Forget key on this device</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Watering guide (content comes from the data file) -->
+  <dialog id="dlg-guide" class="wide">
+    <div class="guide-body">
+      <div id="guide"></div>
+      <div class="dlg-actions"><span class="spacer"></span><button type="button" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
