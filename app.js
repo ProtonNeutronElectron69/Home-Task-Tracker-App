@@ -561,14 +561,13 @@
     const f = $('#settings-form');
     const s = state.data.settings || {};
     f.dueSoonDays.value = s.dueSoonDays || L.DUE_SOON_DAYS;
-    f.reminderDaysAhead.value = s.reminderDaysAhead || 7;
     $('#settings-conn').textContent = `Connected to ${state.conn.repo} (${state.conn.path} on ${state.conn.branch}).`;
     $('#dlg-settings').showModal();
   });
   $('#settings-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const vals = { dueSoonDays: Math.max(1, parseInt(f.dueSoonDays.value, 10) || 14), reminderDaysAhead: Math.max(1, parseInt(f.reminderDaysAhead.value, 10) || 7) };
+    const vals = { dueSoonDays: Math.max(1, parseInt(f.dueSoonDays.value, 10) || 14) };
     $('#dlg-settings').close();
     commit('Update settings', d => { d.settings = Object.assign({}, d.settings, vals); });
   });
