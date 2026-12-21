@@ -44,44 +44,45 @@
     </header>
 
     <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="list" class="active">List</button>
-      <button role="tab" data-tab="calendar">Calendar</button>
+      <button role="tab" data-tab="list" class="active">Tasks</button>
       <button role="tab" data-tab="floorplan">Floorplan</button>
       <button role="tab" data-tab="history">History</button>
     </nav>
 
     <main>
+      <!-- Tasks tab: dated list on the left; calendar and no-date panel on the right -->
       <section id="tab-list" class="tab">
-        <div class="filters">
-          <input id="f-search" type="search" placeholder="Search tasks">
-          <select id="f-category"><option value="">All types</option></select>
-          <select id="f-room"><option value="">All rooms</option></select>
-          <select id="f-priority">
-            <option value="">All priorities</option>
-            <option value="1">P1</option><option value="2">P2</option><option value="3">P3</option><option value="4">P4</option>
-          </select>
-          <label class="check"><input id="f-showdone" type="checkbox"> Show finished</label>
-        </div>
-        <div class="list-layout">
-          <div id="list"></div>
-          <aside id="nodate" class="nodate-panel"></aside>
-        </div>
-      </section>
-
-      <section id="tab-calendar" class="tab" hidden>
-        <div class="cal-head">
-          <button id="cal-prev" class="icon" aria-label="Previous month">&#8249;</button>
-          <h2 id="cal-title"></h2>
-          <button id="cal-next" class="icon" aria-label="Next month">&#8250;</button>
-          <button id="cal-today">Today</button>
-          <div class="seg" id="cal-mode">
-            <button data-mode="type" class="active">Color by type</button>
-            <button data-mode="status">Color by status</button>
+        <div class="tasks-layout">
+          <div class="tasks-left">
+            <div class="filters">
+              <input id="f-search" type="search" placeholder="Search tasks">
+              <select id="f-category"><option value="">All types</option></select>
+              <select id="f-room"><option value="">All rooms</option></select>
+              <select id="f-priority">
+                <option value="">All priorities</option>
+                <option value="1">P1</option><option value="2">P2</option><option value="3">P3</option><option value="4">P4</option>
+              </select>
+              <label class="check"><input id="f-showdone" type="checkbox"> Show finished</label>
+            </div>
+            <div id="list"></div>
+          </div>
+          <div class="tasks-right">
+            <div class="cal-head">
+              <button id="cal-prev" class="icon" aria-label="Previous month">&#8249;</button>
+              <h2 id="cal-title"></h2>
+              <button id="cal-next" class="icon" aria-label="Next month">&#8250;</button>
+              <button id="cal-today">Today</button>
+              <div class="seg" id="cal-mode">
+                <button data-mode="type" class="active">By type</button>
+                <button data-mode="status">By status</button>
+              </div>
+            </div>
+            <div id="cal-legend" class="legend"></div>
+            <div id="calendar" class="calendar"></div>
+            <p class="muted small">Click a day to jump to it in the list. Dotted items are future repeats; check marks were completed that day.</p>
+            <aside id="nodate" class="nodate-panel"></aside>
           </div>
         </div>
-        <div id="cal-legend" class="legend"></div>
-        <div id="calendar" class="calendar"></div>
-        <p class="muted small">Dotted items are future repeats. Items with a check mark were completed on that day.</p>
       </section>
 
       <section id="tab-floorplan" class="tab" hidden>
