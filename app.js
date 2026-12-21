@@ -212,6 +212,9 @@
   }
   $('#summary').addEventListener('click', (e) => { if (e.target.dataset.jump) { state.tab = e.target.dataset.jump; render(); } });
 
+  const ICON_SKIP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg>';
+  const ICON_DELAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/></svg>';
+
   function taskRow(t) {
     const st = status(t);
     const c = cat(t.category);
@@ -227,6 +230,10 @@
       ${t.done ? '<span style="width:30px"></span>' : `<button class="done-btn" data-done="${esc(t.id)}" title="Mark done" aria-label="Mark done">&#10003;</button>`}
       <div class="t-main"><div class="t-title">${esc(t.title)}</div><div class="t-meta">${meta}</div></div>
       <div class="t-due">${dueText}</div>
+      ${!t.done && t.due ? `<div class="t-actions">
+        ${t.repeat ? `<button class="icon-btn" data-skip="${esc(t.id)}" title="Skip this one" aria-label="Skip this one">${ICON_SKIP}</button>` : ''}
+        <button class="icon-btn" data-delay="${esc(t.id)}" title="Delay" aria-label="Delay" aria-haspopup="menu">${ICON_DELAY}</button>
+      </div>` : ''}
     </div>`;
   }
 
@@ -284,9 +291,62 @@
   document.addEventListener('click', (e) => {
     const doneBtn = e.target.closest('[data-done]');
     if (doneBtn) { e.stopPropagation(); openDone(doneBtn.dataset.done); return; }
+    const skipBtn = e.target.closest('[data-skip]');
+    if (skipBtn) { skipTask(skipBtn.dataset.skip); return; }
+    const delayBtn = e.target.closest('[data-delay]');
+    if (delayBtn) { openDelayMenu(delayBtn); return; }
+    const by = e.target.closest('[data-delay-by]');
+    if (by) { delayTask(delayTaskId, by.dataset.delayBy); closeDelayMenu(); return; }
+    if (!e.target.closest('#delay-menu')) closeDelayMenu();
     const row = e.target.closest('[data-task]');
     if (row) openTask(row.dataset.task);
   });
+
+  // Skip the next repeat of a task, and note it in history.
+  function skipTask(id) {
+    const t0 = state.data.tasks.find(x => x.id === id);
+    if (!t0 || !t0.repeat || !t0.due) return;
+    commit(`Skip: ${t0.title}`, d => {
+      const t = d.tasks.find(x => x.id === id);
+      if (!t || !t.repeat || !t.due) return;
+      d.history.push({ id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date: t.due, note: '', cost: null, skipped: true });
+      t.due = L.nextDueAfterSkip(t);
+      if (t.repeat.from === 'completion') t.start = t.due;
+    }).then(ok => {
+      const t = state.data.tasks.find(x => x.id === id);
+      if (ok && t) toast(`Skipped. Next one is ${prettyDate(t.due)}.`);
+    });
+  }
+
+  // Delay menu: push the due date back 1 day, 1 week or 2 weeks.
+  let delayTaskId = null;
+  function openDelayMenu(btn) {
+    const menu = $('#delay-menu');
+    delayTaskId = btn.dataset.delay;
+    menu.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const left = Math.min(window.scrollX + r.right - menu.offsetWidth, window.scrollX + document.documentElement.clientWidth - menu.offsetWidth - 8);
+    menu.style.left = Math.max(8, left) + 'px';
+    menu.style.top = (window.scrollY + r.bottom + 4) + 'px';
+    menu.querySelector('button').focus();
+  }
+  function closeDelayMenu() { $('#delay-menu').hidden = true; delayTaskId = null; }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDelayMenu(); });
+  window.addEventListener('scroll', closeDelayMenu, true);
+
+  function delayTask(id, by) {
+    const days = { '1d': 1, '1w': 7, '2w': 14 }[by];
+    const t0 = state.data.tasks.find(x => x.id === id);
+    if (!t0 || !t0.due || !days) return;
+    const label = { '1d': '1 day', '1w': '1 week', '2w': '2 weeks' }[by];
+    commit(`Delay ${label}: ${t0.title}`, d => {
+      const t = d.tasks.find(x => x.id === id);
+      if (t && t.due) t.due = L.addDays(t.due, days);
+    }).then(ok => {
+      const t = state.data.tasks.find(x => x.id === id);
+      if (ok && t) toast(`Delayed to ${prettyDate(t.due)}.`);
+    });
+  }
 
   // ----- Calendar -----
   function renderCalendar() {
@@ -322,7 +382,7 @@
     }
     for (const h of state.data.history) {
       if (h.date < gridStart || h.date > gridEnd) continue;
-      push(h.date, { label: h.title, color: state.calMode === 'type' ? cat(h.category).color : statusColor.done, histId: h.id, cls: ' is-done' });
+      push(h.date, { label: h.title, color: state.calMode === 'type' ? cat(h.category).color : (h.skipped ? statusColor.nodate : statusColor.done), histId: h.id, cls: h.skipped ? ' is-skipped' : ' is-done' });
     }
 
     let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => `<div class="dow">${d}</div>`).join('');
@@ -464,7 +524,7 @@
       const c = cat(h.category);
       html += `<div class="hist" data-hist-row="${esc(h.id)}">
         <div class="h-date">${esc(prettyDate(h.date))}</div>
-        <div class="h-main"><div class="t-title"><b>${esc(h.title)}</b></div>
+        <div class="h-main"><div class="t-title"><b>${esc(h.title)}</b>${h.skipped ? '<span class="skip-tag">Skipped</span>' : ''}</div>
           <div class="t-meta small muted"><span class="chip" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span> ${h.room ? esc(roomName(h.room)) : ''} ${h.cost ? ' · $' + esc(h.cost) : ''}</div>
           ${h.note ? `<div class="h-note">${esc(h.note)}</div>` : ''}</div>
         <button class="h-del" data-del-hist="${esc(h.id)}" title="Remove this entry" aria-label="Remove entry">&#10005;</button>
@@ -496,6 +556,7 @@
     const t = id ? state.data.tasks.find(x => x.id === id) : null;
     if (id && !t) return;
     editingId = id;
+    autoDue = null;
     const v = Object.assign({ title: '', category: state.data.categories[0].id, room: '', priority: '', due: '', repeat: null, notes: '' }, defaults || {}, t || {});
     $('#task-form-title').textContent = t ? 'Edit task' : 'New task';
     f.title.value = v.title;
@@ -516,6 +577,17 @@
     toggleRepeat();
     $('#dlg-task').showModal();
   }
+  // New tasks: picking a priority fills in a default due date (P1 1 week, P2 2 weeks, P3 1 month, P4 none),
+  // unless the user has typed their own date.
+  let autoDue = null;
+  $('#task-form').priority.addEventListener('change', () => {
+    const f = $('#task-form');
+    if (editingId) return;
+    if (f.due.value && f.due.value !== autoDue) return;
+    autoDue = L.defaultDueForPriority(f.priority.value, today()) || '';
+    f.due.value = autoDue;
+  });
+
   function toggleRepeat() { $('.repeat-fields').hidden = !$('#task-form').repeats.checked; }
   $('#task-form').repeats.addEventListener('change', toggleRepeat);
 

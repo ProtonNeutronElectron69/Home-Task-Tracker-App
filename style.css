@@ -94,6 +94,16 @@ main { padding: 16px 18px 40px; max-width: 1200px; margin: 0 auto; }
 .tag { font-size: 11px; border-radius: 4px; padding: 0 5px; background: #e8f0fb; color: #2f5f9e; }
 .empty { padding: 30px; text-align: center; color: var(--muted); background: #fff; border-radius: var(--radius); border: 1px dashed var(--line); }
 
+.t-actions { display: flex; gap: 4px; flex: none; }
+.icon-btn { width: 30px; height: 30px; border-radius: 50%; padding: 0; display: inline-grid; place-items: center; color: var(--muted); }
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn:hover { color: var(--brand); border-color: var(--accent); background: #eef4fc; }
+.delay-menu { position: absolute; z-index: 40; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 4px; display: flex; flex-direction: column; min-width: 110px; }
+.delay-menu button { border: 0; text-align: left; border-radius: 6px; }
+.delay-menu button:hover { background: #eef4fc; }
+.hist .skip-tag { font-size: 11px; border-radius: 4px; padding: 0 5px; background: #eef1f5; color: var(--muted); margin-left: 6px; font-weight: 600; }
+.ev.is-skipped { opacity: .55; text-decoration: line-through; }
+
 /* Calendar */
 .cal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .cal-head h2 { margin: 0 8px; min-width: 180px; text-align: center; font-size: 20px; }
@@ -188,6 +198,8 @@ dialog legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
   .ev { font-size: 10px; padding: 0 3px; }
   .row { flex-direction: column; gap: 0; }
   .task .t-due { font-size: 12px; }
+  .task { gap: 8px; padding: 8px; }
+  .t-actions { flex-direction: column; }
   .brand { font-size: 16px; }
   main { padding: 12px; }
 }
