@@ -13,7 +13,7 @@
   --done: #2e9e5b;
   --radius: 10px;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
 [hidden] { display: none !important; }
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; color: var(--ink); }
@@ -185,7 +185,7 @@ dialog legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
 @media (max-width: 1000px) {
   .tasks-layout { display: flex; flex-direction: column; }
   .tasks-right { display: contents; }
-  .tasks-left { order: 1; }
+  .tasks-left { order: 1; min-width: 0; width: 100%; }
   .nodate-panel { order: 2; }
   .tasks-right .calendar .day { min-height: 44px; }
   .tasks-right .calendar .ev { font-size: 0; height: 6px; padding: 0; border-radius: 3px; }
@@ -202,4 +202,79 @@ dialog legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
   .t-actions { flex-direction: column; }
   .brand { font-size: 16px; }
   main { padding: 12px; }
+}
+
+/* ---------- Phones ---------- */
+.filters-toggle, .cal-toggle, .fab { display: none; }
+.fp-scroll { width: 100%; }
+@media (max-width: 760px) {
+  body { font-size: 16px; }
+  /* 16px inputs stop iPhones from zooming in when you tap a field */
+  input, select, textarea { font-size: 16px; }
+  main { padding: 10px 10px calc(96px + env(safe-area-inset-bottom)); }
+
+  /* Header: one compact row; adding a task moves to the round + button */
+  .topbar { padding: calc(8px + env(safe-area-inset-top)) 12px 8px; gap: 8px; flex-wrap: nowrap; }
+  .brand { font-size: 16px; white-space: nowrap; }
+  .summary { gap: 4px; flex-wrap: nowrap; overflow-x: auto; }
+  .pill { white-space: nowrap; font-size: 12px; padding: 3px 9px; }
+  #btn-add, .sync { display: none; }
+  .actions button.icon { width: 40px; height: 40px; padding: 0; }
+  .fab { display: grid; place-items: center; position: fixed; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 30px; line-height: 1; box-shadow: 0 6px 18px rgba(31, 58, 95, .35); z-index: 30; }
+
+  /* Tabs stay at the top while you scroll, and split the width evenly */
+  .tabs { position: sticky; top: 0; z-index: 20; padding: 0; }
+  .tabs button { flex: 1; padding: 13px 4px; }
+
+  /* Filters fold away behind a button */
+  .filters { gap: 6px; }
+  .filters-toggle { display: inline-block; padding: 8px 12px; }
+  .filters-toggle[aria-expanded="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
+  #task-filters select, #task-filters label.check { display: none; }
+  #task-filters.open select { display: block; flex: 1 1 45%; }
+  #task-filters.open label.check { display: inline-flex; }
+  #f-search { flex: 1 1 200px; min-width: 0; }
+  .filters select { flex: 1 1 45%; }
+  .tasks-right > .calendar, .tasks-right > .cal-head { width: 100%; }
+
+  /* Calendar: compact, and can be hidden */
+  .cal-toggle { display: inline-block; margin-left: auto; }
+  .tasks-right .legend, .tasks-right > p.small { display: none; }
+  .tasks-right .cal-head { gap: 6px; margin-bottom: 6px; }
+  .tasks-right .cal-head h2 { font-size: 17px; margin: 0 4px; }
+  .calendar.collapsed { display: none; }
+  .tasks-right .calendar .num { font-size: 12px; }
+  .tasks-right .calendar .day { min-height: 46px; padding: 3px; }
+
+  /* Bigger buttons on each task */
+  .task { padding: 10px 8px; gap: 8px; }
+  .task .done-btn, .icon-btn { width: 40px; height: 40px; }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .t-actions { flex-direction: column; gap: 6px; }
+  .task .t-meta { gap: 4px 8px; }
+  .delay-menu button { padding: 12px 16px; font-size: 16px; }
+
+  /* Floorplan: wide enough to read, swipe sideways to see it all */
+  .fp-head { gap: 8px; }
+  .fp-head .legend { width: 100%; margin: 0; }
+  .fp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); }
+  .fp-scroll #floorplan { min-width: 720px; }
+  .fp-panel { scroll-margin-top: 60px; }
+  .fp-other button { padding: 10px 12px; }
+
+  /* History */
+  .hist { flex-wrap: wrap; gap: 4px 10px; }
+  .hist .h-date { width: auto; flex: 1 0 100%; }
+  .hist .h-main { flex: 1; }
+  .hist .h-del { width: 40px; height: 40px; }
+
+  /* Dialogs become bottom sheets */
+  dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 16px 16px 0 0; max-height: 92dvh; }
+  dialog form, .guide-body { padding: 16px 16px calc(12px + env(safe-area-inset-bottom)); max-height: 92dvh; overflow-y: auto; }
+  dialog .dlg-actions { position: sticky; bottom: calc(-12px - env(safe-area-inset-bottom)); background: #fff; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); margin-top: 8px; border-top: 1px solid var(--line); }
+  dialog .dlg-actions button { padding: 10px 16px; }
+  .repeat-fields { flex-direction: row; flex-wrap: wrap; gap: 0 10px; }
+  .repeat-fields > label { flex: 1 1 40%; }
+  .repeat-fields > label:last-child { flex-basis: 100%; }
+  .toast { bottom: calc(90px + env(safe-area-inset-bottom)); }
 }
