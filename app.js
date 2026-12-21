@@ -504,7 +504,13 @@
   }
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-room]');
-    if (r) { state.room = r.dataset.room; renderFloorplan(); return; }
+    if (r) {
+      state.room = r.dataset.room;
+      renderFloorplan();
+      // On a phone the room details sit below the map, so bring them into view.
+      if (window.matchMedia('(max-width: 760px)').matches) $('#fp-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     const f = e.target.closest('[data-floor]');
     if (f) { state.floor = f.dataset.floor; state.room = null; renderFloorplan(); }
   });
@@ -630,6 +636,27 @@
   });
 
   $('#btn-add').addEventListener('click', () => openTask(null));
+  $('#fab-add').addEventListener('click', () => openTask(null));
+
+  // Phones: fold the filters away behind a button.
+  $('#btn-filters').addEventListener('click', () => {
+    const open = $('#task-filters').classList.toggle('open');
+    $('#btn-filters').setAttribute('aria-expanded', String(open));
+  });
+
+  // Phones: hide or show the calendar (remembered on this device).
+  const CAL_KEY = 'htt.calendarHidden';
+  function applyCalHidden(hidden) {
+    $('#calendar').classList.toggle('collapsed', hidden);
+    $('#cal-toggle').textContent = hidden ? 'Show' : 'Hide';
+    $('#cal-toggle').setAttribute('aria-expanded', String(!hidden));
+  }
+  applyCalHidden(localStorage.getItem(CAL_KEY) === '1');
+  $('#cal-toggle').addEventListener('click', () => {
+    const hidden = !$('#calendar').classList.contains('collapsed');
+    localStorage.setItem(CAL_KEY, hidden ? '1' : '0');
+    applyCalHidden(hidden);
+  });
 
   // Mark done, or log past work (when no task id).
   let doneId = null;

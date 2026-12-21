@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Home Tasks">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icon-180.png">
   <meta name="robots" content="noindex, nofollow">
   <title>Home Task Tracker</title>
   <link rel="manifest" href="manifest.json">
@@ -54,8 +59,9 @@
       <section id="tab-list" class="tab">
         <div class="tasks-layout">
           <div class="tasks-left">
-            <div class="filters">
+            <div class="filters" id="task-filters">
               <input id="f-search" type="search" placeholder="Search tasks">
+              <button id="btn-filters" class="filters-toggle" type="button" aria-expanded="false">Filters</button>
               <select id="f-category"><option value="">All types</option></select>
               <select id="f-room"><option value="">All rooms</option></select>
               <select id="f-priority">
@@ -72,6 +78,7 @@
               <h2 id="cal-title"></h2>
               <button id="cal-next" class="icon" aria-label="Next month">&#8250;</button>
               <button id="cal-today">Today</button>
+              <button id="cal-toggle" class="cal-toggle" type="button" aria-expanded="true">Hide</button>
               <div class="seg" id="cal-mode">
                 <button data-mode="type" class="active">By type</button>
                 <button data-mode="status">By status</button>
@@ -97,7 +104,7 @@
           </div>
         </div>
         <div class="fp-wrap">
-          <svg id="floorplan" viewBox="0 0 1000 800" role="img" aria-label="House floorplan"></svg>
+          <div class="fp-scroll"><svg id="floorplan" viewBox="0 0 1000 800" role="img" aria-label="House floorplan"></svg></div>
           <aside id="fp-panel" class="fp-panel"></aside>
         </div>
         <div id="fp-other" class="fp-other"></div>
@@ -114,6 +121,8 @@
       </section>
     </main>
   </div>
+
+  <button id="fab-add" class="fab" aria-label="Add task" title="Add task">+</button>
 
   <!-- Task editor -->
   <dialog id="dlg-task">
