@@ -141,26 +141,39 @@
         </label>
         <label>Next due date <input name="due" type="date"></label>
       </div>
-      <fieldset id="repeat-normal">
-        <legend>Repeats?</legend>
-        <label class="check"><input type="checkbox" name="repeats"> Yes, this task repeats</label>
-        <p class="muted small repeat-fields">Monthly and longer repeats are due on the last day of the month.</p>
-        <div class="row repeat-fields">
-          <label>Every <input name="every" type="number" min="1" value="6"></label>
-          <label>&nbsp;<select name="unit"><option value="days">days</option><option value="weeks">weeks</option><option value="months" selected>months</option><option value="years">years</option></select></label>
+      <fieldset>
+        <legend>Does this task recur?</legend>
+        <label class="check"><input type="checkbox" name="repeats"> Yes, this task recurs</label>
+        <div id="repeat-fields">
+          <label>How often
+            <select name="pattern">
+              <option value="same">The same all year</option>
+              <option value="ranges">Different in different date ranges</option>
+            </select>
+          </label>
+          <div id="repeat-same">
+            <div class="inline">
+              <span>Every</span>
+              <input name="every" type="number" min="1" value="6" aria-label="Every how many">
+              <select name="unit" aria-label="Days, weeks, months or years"><option value="days">days</option><option value="weeks">weeks</option><option value="months" selected>months</option><option value="years">years</option></select>
+            </div>
+            <p class="muted small">Monthly and longer repeats are due on the last day of the month.</p>
+          </div>
+          <div id="repeat-ranges">
+            <div id="range-list"></div>
+            <button type="button" id="range-add">+ Add date range</button>
+            <p class="small" id="range-note" aria-live="polite"></p>
+          </div>
           <label>Next one is counted from
             <select name="from">
-              <option value="schedule">the schedule (e.g. every June and December)</option>
+              <option value="schedule">the schedule (its due date, even if I finish early or late)</option>
               <option value="completion">the day I finish it</option>
             </select>
           </label>
         </div>
       </fieldset>
-      <fieldset id="repeat-seasonal" hidden>
-        <legend>Seasonal schedule</legend>
-        <p class="small" id="seasonal-text"></p>
-      </fieldset>
       <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <p class="error small" id="task-error" role="alert" hidden></p>
       <div class="dlg-actions">
         <button type="button" id="task-delete" class="danger">Delete</button>
         <span class="spacer"></span>

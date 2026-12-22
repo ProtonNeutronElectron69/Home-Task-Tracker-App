@@ -67,55 +67,106 @@
 
   // Monthly-or-longer repeats are due on the last day of their month.
   function snapsToMonthEnd(r) {
-    return !!r && !r.seasons && (r.unit === 'months' || r.unit === 'years');
+    return !!r && !hasRanges(r) && (r.unit === 'months' || r.unit === 'years');
   }
 
-  function dayOfWeek(d) {
-    return new Date(toUTC(d)).getUTCDay(); // 0 = Sunday
-  }
+  // ---------- Repeats that change by date range ----------
+  // {from, ranges: [{label, start: '05-01', end: '09-30', every: 1, unit: 'weeks'}, ...]}
+  // start and end are "MM-DD", repeat every year, include both days, and may cross New Year.
+  // Days outside every range are a pause: nothing is due until the next range starts.
 
-  // Nearest given weekday (default Sunday) within 3 days either side.
-  function nearestWeekday(d, dow) {
-    const diff = (((dow || 0) - dayOfWeek(d)) % 7 + 7) % 7; // days forward to target
-    return diff <= 3 ? addDays(d, diff) : addDays(d, diff - 7);
-  }
+  function hasRanges(r) { return !!r && !!(r.ranges || r.seasons); }
 
-  function nextWeekdayOnOrAfter(d, dow) {
-    const diff = (((dow || 0) - dayOfWeek(d)) % 7 + 7) % 7;
-    return addDays(d, diff);
-  }
-
-  function monthOf(d) { return parse(d).m; }
-
-  // Seasonal repeats: {seasons: [{months: [5,6,7,8,9], every: 1, unit: 'weeks'}, ...], weekday: 0}
-  function seasonFor(r, d) {
-    const m = monthOf(d);
-    return r.seasons.find(x => x.months.includes(m)) || null;
-  }
-
-  // Next seasonal due date after a watering on `ref`.
-  function nextSeasonal(r, ref) {
-    const dow = r.weekday === undefined ? 0 : r.weekday;
-    const cur = seasonFor(r, ref);
-    // First day of the next month whose season differs from the current one.
-    let boundary = null;
-    let probe = ref;
-    for (let i = 0; i < 13; i++) {
-      probe = addMonths(fmt(parse(probe).y, parse(probe).m, 1), 1);
-      if (seasonFor(r, probe) !== cur) { boundary = probe; break; }
+  // The date ranges of a repeat. Also reads the older {seasons: [{months: [...]}]} format.
+  function rangesOf(r) {
+    if (r.ranges) return r.ranges;
+    const out = [];
+    for (const s of r.seasons) {
+      const range = (first, last) => out.push({ label: s.label || '', start: monthDay(first, 1), end: monthDay(last, daysInMonth(2027, last)), every: s.every, unit: s.unit });
+      if (s.months.length === 12) { range(1, 12); continue; }
+      const has = m => s.months.includes(m);
+      const after = m => (m % 12) + 1;
+      for (const m of s.months) {
+        if (has(((m + 10) % 12) + 1)) continue; // the month before is in this season too
+        let last = m;
+        while (has(after(last))) last = after(last);
+        range(m, last);
+      }
     }
-    let next = null;
-    if (cur) next = nearestWeekday(addInterval(ref, cur.every, cur.unit), dow);
-    if (next && !seasonFor(r, next)) next = null; // would land in a month with no watering
-    if (boundary) {
-      // Skip months with no watering at all (e.g. rye grass in summer).
-      let start = boundary;
-      for (let i = 0; i < 13 && !seasonFor(r, start); i++) start = addMonths(start, 1);
-      const firstOfNew = nextWeekdayOnOrAfter(start, dow);
-      if (!next || firstOfNew < next) next = firstOfNew;
+    return sortRanges(out);
+  }
+
+  function monthDay(m, d) { return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
+
+  function sortRanges(ranges) { return ranges.slice().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)); }
+
+  // Feb 29 counts as Feb 28, so a range ending Feb 28 has no gap in leap years.
+  function monthDayOf(d) { const md = d.slice(5); return md === '02-29' ? '02-28' : md; }
+
+  function inRange(x, d) {
+    const md = monthDayOf(d);
+    return x.start <= x.end ? md >= x.start && md <= x.end : md >= x.start || md <= x.end;
+  }
+
+  function rangeFor(r, d) { return rangesOf(r).find(x => inRange(x, d)) || null; }
+
+  // First day after `d` that a range starts.
+  function nextStartOf(x, d) {
+    const y = parse(d).y;
+    const thisYear = `${y}-${x.start}`;
+    return thisYear > d ? thisYear : `${y + 1}-${x.start}`;
+  }
+
+  // One interval after `ref`. Monthly intervals land on month end when that is still in the same range.
+  function stepInRange(r, x, ref) {
+    const next = addInterval(ref, x.every, x.unit);
+    if (x.unit !== 'months') return next;
+    const home = rangeFor(r, next);
+    return home && inRange(home, endOfMonth(next)) ? endOfMonth(next) : next;
+  }
+
+  // Next due date counted from `ref`. Uses the frequency of the range `ref` is in. When a new range
+  // starts before then, its frequency takes over, but never before the new range has begun.
+  function nextInRanges(r, ref) {
+    const ranges = rangesOf(r);
+    const options = [];
+    const cur = rangeFor(r, ref);
+    if (cur) {
+      const next = stepInRange(r, cur, ref);
+      if (rangeFor(r, next)) options.push(next);
     }
-    if (!next || next <= ref) next = nextWeekdayOnOrAfter(addDays(ref, 1), dow);
-    return next;
+    const starts = ranges.map(x => ({ x, start: nextStartOf(x, ref) }));
+    for (const { x, start } of starts) {
+      const counted = stepInRange(r, x, ref);
+      const next = counted > start ? counted : start;
+      if (inRange(x, next)) options.push(next);
+    }
+    if (!options.length) options.push(...starts.map(s => s.start));
+    return options.sort()[0];
+  }
+
+  // Problems and pauses in a set of ranges, for the task editor.
+  // Returns {overlap: [rangeA, rangeB] or null, gaps: [{start, end}, ...]}.
+  function checkRanges(ranges) {
+    const days = [];
+    for (let d = '2027-01-01'; d <= '2027-12-31'; d = addDays(d, 1)) days.push(d);
+    let overlap = null;
+    const covered = days.map(d => {
+      const hits = ranges.filter(x => inRange(x, d));
+      if (hits.length > 1 && !overlap) overlap = [hits[0], hits[1]];
+      return hits.length > 0;
+    });
+    const gaps = [];
+    days.forEach((d, i) => {
+      if (covered[i]) return;
+      if (i > 0 && !covered[i - 1]) gaps[gaps.length - 1].end = d.slice(5);
+      else gaps.push({ start: d.slice(5), end: d.slice(5) });
+    });
+    // A pause that runs through New Year is one gap, not two.
+    if (gaps.length > 1 && gaps[0].start === '01-01' && gaps[gaps.length - 1].end === '12-31') {
+      gaps[0].start = gaps.pop().start;
+    }
+    return { overlap, gaps };
   }
 
   function diffDays(a, b) {
@@ -145,7 +196,12 @@
     const r = task.repeat;
     if (!r) return null;
     const ref = task.due && task.due > doneDate ? task.due : doneDate;
-    if (r.seasons) return nextSeasonal(r, ref);
+    if (hasRanges(r)) {
+      if (r.from === 'completion' || !task.due) return nextInRanges(r, doneDate);
+      let due = nextInRanges(r, task.due);
+      while (due <= doneDate) due = nextInRanges(r, due);
+      return due;
+    }
     let next;
     if (r.from === 'completion' || !task.due) {
       next = addInterval(doneDate, r.every, r.unit);
@@ -165,11 +221,11 @@
     if (!task.repeat) return task.due >= start && task.due <= end ? [task.due] : [];
     const r = task.repeat;
     const out = [];
-    if (r.seasons) {
+    if (hasRanges(r)) {
       let occ = task.due;
       for (let i = 0; occ <= end && i < 2000; i++) {
         if (occ >= start) out.push(occ);
-        occ = nextSeasonal(r, occ);
+        occ = nextInRanges(r, occ);
       }
       return out;
     }
@@ -204,11 +260,15 @@
     return every === 1 ? `every ${u}` : `every ${every} ${u}`;
   }
 
+  function cap(str) { return str.charAt(0).toUpperCase() + str.slice(1); }
+
   function describeRepeat(r, today) {
     if (!r) return 'One time';
-    if (r.seasons) {
-      const cur = today ? seasonFor(r, today) : null;
-      return 'Seasonal: ' + (cur ? `${describeEvery(cur.every, cur.unit)} now` : 'not watering now');
+    if (hasRanges(r)) {
+      if (!today) return 'Changes by date';
+      const cur = rangeFor(r, today);
+      if (cur) return `${cap(describeEvery(cur.every, cur.unit))} (${cur.label || 'changes by date'})`;
+      return `Paused until ${describeMonthDay(rangesOf(r).map(x => nextStartOf(x, today)).sort()[0].slice(5))}`;
     }
     const unit = r.every === 1 ? r.unit.replace(/s$/, '') : r.unit;
     const named = { '1 day': 'Daily', '1 week': 'Weekly', '1 month': 'Monthly', '1 year': 'Yearly', '6 months': 'Twice a year', '3 months': 'Quarterly' };
@@ -231,10 +291,10 @@
     return (prefix || 'id') + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
-  // Full seasonal schedule in words, e.g. for the task editor.
-  function describeSeasons(r) {
-    const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][r.weekday || 0];
-    return r.seasons.map(x => `${x.label ? x.label + ' (' : ''}${x.months.map(m => MONTHS[m - 1]).join(', ')}${x.label ? ')' : ''}: ${describeEvery(x.every, x.unit)}, by ${day}`).join('. ') + '.';
+  // "05-01" as "May 1".
+  function describeMonthDay(md) {
+    const [m, d] = md.split('-').map(Number);
+    return `${MONTHS[m - 1]} ${d}`;
   }
 
   // Default due date for a new task by priority: P1 one week, P2 two weeks, P3 one month, P4 none.
@@ -255,7 +315,7 @@
   const api = {
     defaultDueForPriority, nextDueAfterSkip,
     DUE_SOON_DAYS, todayStr, addDays, addMonths, addInterval, diffDays, daysInMonth,
-    endOfMonth, snapsToMonthEnd, nextSeasonal, seasonFor, describeSeasons, dayOfWeek,
+    endOfMonth, snapsToMonthEnd, hasRanges, rangesOf, sortRanges, rangeFor, checkRanges, monthDay, describeMonthDay,
     nextOccurrenceAfter, nextDueAfterCompletion, occurrencesBetween, statusOf,
     describeRepeat, describeDue, newId, parse, fmt,
   };

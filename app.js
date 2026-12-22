@@ -588,14 +588,14 @@
     f.priority.value = v.priority ? String(v.priority) : '';
     f.due.value = v.due || '';
     f.repeats.checked = !!v.repeat;
-    f.every.value = v.repeat ? v.repeat.every : 6;
-    f.unit.value = v.repeat ? v.repeat.unit : 'months';
-    f.from.value = v.repeat ? v.repeat.from : 'schedule';
+    const ranged = L.hasRanges(v.repeat);
+    f.pattern.value = ranged ? 'ranges' : 'same';
+    f.every.value = v.repeat && !ranged ? v.repeat.every : 6;
+    f.unit.value = v.repeat && !ranged ? v.repeat.unit : 'months';
+    f.from.value = (v.repeat && v.repeat.from) || 'schedule';
+    showRanges(ranged ? L.rangesOf(v.repeat) : []);
     f.notes.value = v.notes || '';
-    const seasonal = !!(v.repeat && v.repeat.seasons);
-    $('#repeat-normal').hidden = seasonal;
-    $('#repeat-seasonal').hidden = !seasonal;
-    $('#seasonal-text').textContent = seasonal ? L.describeSeasons(v.repeat) : '';
+    showTaskError('');
     $('#task-delete').hidden = !t;
     toggleRepeat();
     $('#dlg-task').showModal();
@@ -611,16 +611,133 @@
     f.due.value = autoDue;
   });
 
-  function toggleRepeat() { $('.repeat-fields').hidden = !$('#task-form').repeats.checked; }
+  // Show only the repeat settings that apply.
+  function toggleRepeat() {
+    const f = $('#task-form');
+    const ranged = f.pattern.value === 'ranges';
+    $('#repeat-fields').hidden = !f.repeats.checked;
+    $('#repeat-same').hidden = ranged;
+    $('#repeat-ranges').hidden = !ranged;
+  }
   $('#task-form').repeats.addEventListener('change', toggleRepeat);
+  $('#task-form').pattern.addEventListener('change', () => {
+    const f = $('#task-form');
+    // First switch to date ranges: start with two halves of the year at the current frequency.
+    if (f.pattern.value === 'ranges' && !$('#range-list').children.length) {
+      const yearly = f.unit.value === 'years';
+      const every = yearly ? 12 * (parseInt(f.every.value, 10) || 1) : f.every.value;
+      const unit = yearly ? 'months' : f.unit.value;
+      showRanges([
+        { label: 'Warm months', start: '04-01', end: '09-30', every, unit },
+        { label: 'Cool months', start: '10-01', end: '03-31', every, unit },
+      ]);
+    }
+    toggleRepeat();
+  });
+
+  function showTaskError(msg) {
+    const el = $('#task-error');
+    el.textContent = msg;
+    el.hidden = !msg;
+    if (msg) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---------- Date ranges in the task editor ----------
+  const MONTH_NAMES = Array.from({ length: 12 }, (_, i) => new Date(2027, i, 1).toLocaleDateString(undefined, { month: 'short' }));
+
+  function dayPicker(which, md) {
+    const [m, d] = md.split('-').map(Number);
+    const months = MONTH_NAMES.map((n, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    return `<select data-r="${which}-m" aria-label="${which === 'start' ? 'Start' : 'End'} month">${months}</select>
+      <select data-r="${which}-d" aria-label="${which === 'start' ? 'Start' : 'End'} day">${dayOptions(m, d)}</select>`;
+  }
+  function dayOptions(m, d) {
+    const last = L.daysInMonth(2027, m);
+    return Array.from({ length: last }, (_, i) => `<option${i + 1 === Math.min(d, last) ? ' selected' : ''}>${i + 1}</option>`).join('');
+  }
+  function rangeRow(x) {
+    const units = ['days', 'weeks', 'months'].map(u => `<option${u === x.unit ? ' selected' : ''}>${u}</option>`).join('');
+    return `<div class="range">
+      <input class="r-name" data-r="label" value="${esc(x.label)}" placeholder="Name, like Summer" aria-label="Range name (optional)">
+      <div class="r-every inline"><span>every</span><input data-r="every" type="number" min="1" value="${esc(x.every)}" aria-label="Every how many"><select data-r="unit" aria-label="Days, weeks or months">${units}</select></div>
+      <button type="button" class="r-del" data-r="remove" title="Remove this range" aria-label="Remove this range">&times;</button>
+      <div class="r-from inline"><span>from</span>${dayPicker('start', x.start)}</div>
+      <div class="r-to inline"><span>to</span>${dayPicker('end', x.end)}</div>
+    </div>`;
+  }
+  function showRanges(ranges) {
+    $('#range-list').innerHTML = ranges.map(rangeRow).join('');
+    updateRangeNote();
+  }
+  function readRanges() {
+    return $$('#range-list .range').map(el => {
+      const v = k => $(`[data-r="${k}"]`, el).value;
+      return {
+        label: v('label').trim(), start: L.monthDay(v('start-m'), v('start-d')), end: L.monthDay(v('end-m'), v('end-d')),
+        every: Math.max(1, parseInt(v('every'), 10) || 1), unit: v('unit'),
+      };
+    });
+  }
+  function rangeText(x) { return `${L.describeMonthDay(x.start)} to ${L.describeMonthDay(x.end)}`; }
+  function overlapText(pair) {
+    const name = x => (x.label ? `${x.label} (${rangeText(x)})` : rangeText(x));
+    return `These date ranges overlap: ${name(pair[0])} and ${name(pair[1])}.`;
+  }
+  // Under the ranges: say if any overlap, or which part of the year has nothing due.
+  function updateRangeNote() {
+    const el = $('#range-note');
+    const ranges = readRanges();
+    const { overlap, gaps } = L.checkRanges(ranges);
+    el.classList.toggle('error', !!overlap);
+    el.classList.toggle('muted', !overlap);
+    if (!ranges.length) el.textContent = 'Add at least one date range.';
+    else if (overlap) el.textContent = overlapText(overlap);
+    else if (gaps.length) el.textContent = `Nothing is due ${gaps.map(rangeText).join(' or ')}. It picks back up when the next range starts.`;
+    else el.textContent = 'These ranges cover the whole year.';
+  }
+  $('#range-list').addEventListener('input', updateRangeNote);
+  $('#range-list').addEventListener('change', (e) => {
+    const which = /^(start|end)-m$/.exec(e.target.dataset.r || '');
+    if (which) {
+      const day = $(`[data-r="${which[1]}-d"]`, e.target.closest('.range'));
+      // An end date on the last day of its month stays on the last day (Apr 30 becomes May 31).
+      const keepLast = which[1] === 'end' && day.selectedIndex === day.options.length - 1;
+      day.innerHTML = dayOptions(Number(e.target.value), keepLast ? 31 : Number(day.value));
+    }
+    updateRangeNote();
+  });
+  $('#range-list').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-r="remove"]')) return;
+    e.target.closest('.range').remove();
+    updateRangeNote();
+  });
+  // A new range starts out filling the first part of the year that nothing covers yet.
+  $('#range-add').addEventListener('click', () => {
+    const ranges = readRanges();
+    const last = ranges[ranges.length - 1] || { every: 1, unit: 'weeks' };
+    const gap = L.checkRanges(ranges).gaps[0] || { start: '01-01', end: '01-31' };
+    $('#range-list').insertAdjacentHTML('beforeend', rangeRow({ label: '', start: gap.start, end: gap.end, every: last.every, unit: last.unit }));
+    updateRangeNote();
+    $('#range-list').lastElementChild.scrollIntoView({ block: 'nearest' });
+  });
+
+  // The repeat settings as entered, or null for a one-time task.
+  function readRepeat(f) {
+    if (!f.repeats.checked) return null;
+    if (f.pattern.value === 'ranges') return { from: f.from.value, ranges: L.sortRanges(readRanges()) };
+    return { every: Math.max(1, parseInt(f.every.value, 10) || 1), unit: f.unit.value, from: f.from.value };
+  }
 
   $('#task-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const existing = editingId ? state.data.tasks.find(x => x.id === editingId) : null;
-    const seasonal = existing && existing.repeat && existing.repeat.seasons ? existing.repeat : null;
-    const repeat = seasonal || (f.repeats.checked ? { every: Math.max(1, parseInt(f.every.value, 10) || 1), unit: f.unit.value, from: f.from.value } : null);
-    if (repeat && !f.due.value) { toast('Repeating tasks need a next due date.', true); return; }
+    const repeat = readRepeat(f);
+    if (L.hasRanges(repeat)) {
+      if (!repeat.ranges.length) { showTaskError('Add at least one date range, or choose "The same all year".'); return; }
+      const { overlap } = L.checkRanges(repeat.ranges);
+      if (overlap) { showTaskError(overlapText(overlap)); return; }
+    }
+    if (repeat && !f.due.value) { showTaskError('Recurring tasks need a next due date.'); return; }
     // Monthly-or-longer repeats are due on the last day of the month.
     if (L.snapsToMonthEnd(repeat)) f.due.value = L.endOfMonth(f.due.value);
     const fields = {
