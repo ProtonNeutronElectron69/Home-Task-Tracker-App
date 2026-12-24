@@ -312,8 +312,47 @@
     return nextDueAfterCompletion(task, task.due);
   }
 
+  // ---------- Undo ----------
+  // Done, Skip and Delay only touch these fields of a task, so Undo only puts these back.
+  const UNDO_FIELDS = ['due', 'start', 'done', 'doneDate'];
+
+  function pickUndoFields(task) {
+    const out = {};
+    for (const k of UNDO_FIELDS) if (k in task) out[k] = task[k];
+    return out;
+  }
+
+  // Runs change(task) on one task. Returns what undoChange needs to reverse it, or null if the task is gone.
+  // `change` may return a history entry to add.
+  function changeTask(data, id, change) {
+    const task = data.tasks.find(x => x.id === id);
+    if (!task) return null;
+    const before = pickUndoFields(task);
+    const entry = change(task) || null;
+    if (entry) data.history.push(entry);
+    return { taskId: id, before, after: pickUndoFields(task), historyId: entry ? entry.id : null };
+  }
+
+  // Reverses changeTask. Returns false, changing nothing, if the task was deleted or
+  // its dates were changed again since (for example on another device).
+  function undoChange(data, undo) {
+    const task = data.tasks.find(x => x.id === undo.taskId);
+    if (!task || UNDO_FIELDS.some(k => task[k] !== undo.after[k])) return false;
+    for (const k of UNDO_FIELDS) {
+      if (k in undo.before) task[k] = undo.before[k];
+      else delete task[k];
+    }
+    if (undo.historyId) data.history = data.history.filter(h => h.id !== undo.historyId);
+    return true;
+  }
+
+  // From the recommended list, and not yet marked as a keeper.
+  function isSuggested(task) {
+    return task.source === 'recommended' && !task.kept && !task.done;
+  }
+
   const api = {
-    defaultDueForPriority, nextDueAfterSkip,
+    defaultDueForPriority, nextDueAfterSkip, changeTask, undoChange, isSuggested,
     DUE_SOON_DAYS, todayStr, addDays, addMonths, addInterval, diffDays, daysInMonth,
     endOfMonth, snapsToMonthEnd, hasRanges, rangesOf, sortRanges, rangeFor, checkRanges, monthDay, describeMonthDay,
     nextOccurrenceAfter, nextDueAfterCompletion, occurrencesBetween, statusOf,
