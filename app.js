@@ -6,6 +6,7 @@
   'use strict';
   const L = window.Logic;
   const CONN_KEY = 'htt.connection';
+  const THEME_KEY = 'htt.theme'; // 'auto', 'light' or 'dark'; read by the small script at the top of index.html
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 
@@ -36,15 +37,31 @@
     const p = L.parse(d);
     return new Date(p.y, p.m - 1, p.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
-  let toastTimer;
-  function toast(msg, isErr) {
+  // Short message at the bottom. With onUndo, it also shows an Undo button and stays longer.
+  let toastTimer, toastMs, toastUndo = null;
+  function toast(msg, isErr, onUndo) {
     const el = $('#toast');
-    el.textContent = msg;
+    $('#toast-msg').textContent = msg;
+    toastUndo = onUndo || null;
+    $('#toast-undo').hidden = !toastUndo;
     el.className = 'toast' + (isErr ? ' err' : '');
     el.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, isErr ? 6000 : 2500);
+    toastMs = toastUndo ? 8000 : isErr ? 6000 : 2500;
+    startToastTimer();
   }
+  function startToastTimer() {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, toastMs);
+  }
+  function hideToast() { clearTimeout(toastTimer); $('#toast').hidden = true; toastUndo = null; }
+  // Don't let the message disappear while the mouse or keyboard is on it.
+  ['mouseenter', 'focusin'].forEach(ev => $('#toast').addEventListener(ev, () => clearTimeout(toastTimer)));
+  ['mouseleave', 'focusout'].forEach(ev => $('#toast').addEventListener(ev, () => { if (!$('#toast').hidden) startToastTimer(); }));
+  $('#toast-undo').addEventListener('click', () => {
+    const run = toastUndo;
+    hideToast();
+    if (run) run();
+  });
   function setSync(text) { $('#sync').textContent = text; }
 
   // ---------- GitHub storage ----------
@@ -116,6 +133,23 @@
       }
     });
     return busy;
+  }
+
+  // Save a Done, Skip or Delay, then offer to undo it. `change` edits the task and may return a history entry.
+  // `doneMsg` gets the updated task and returns the pop-up text.
+  function commitWithUndo(verb, id, change, doneMsg) {
+    const t0 = state.data.tasks.find(x => x.id === id);
+    if (!t0) return;
+    let undo = null;
+    commit(`${verb}: ${t0.title}`, d => { undo = L.changeTask(d, id, change); }).then(ok => {
+      const t = state.data && state.data.tasks.find(x => x.id === id);
+      if (ok && t && undo) toast(doneMsg(t), false, () => undoLast(verb, t0.title, undo));
+    });
+  }
+  function undoLast(verb, title, undo) {
+    commit(`Undo ${verb.toLowerCase()}: ${title}`, d => {
+      if (!L.undoChange(d, undo)) throw new Error(`"${title}" was changed again since then, so it was left as it is.`);
+    }).then(ok => { if (ok) toast(`Undone. "${title}" is back how it was.`); });
   }
 
   // ---------- Startup and login ----------
@@ -223,11 +257,11 @@
       roomsOf(t).length ? `<span>${esc(roomsOf(t).map(roomName).join(' & '))}</span>` : '',
       `<span>${esc(L.describeRepeat(t.repeat, today()))}</span>`,
       t.priority ? `<span class="prio p${t.priority}">P${t.priority}</span>` : '',
-      t.source === 'recommended' ? '<span class="tag" title="From the recommended Phoenix maintenance list">Suggested</span>' : '',
+      L.isSuggested(t) ? '<span class="tag" title="From the recommended Phoenix maintenance list">Suggested</span>' : '',
     ].join('');
     const dueText = L.describeDue(t, today()) + (t.due && !t.done ? `<div class="muted small">${esc(prettyDate(t.due))}</div>` : '');
     return `<div class="task st-${st}" data-task="${esc(t.id)}" data-due="${esc(t.due || '')}">
-      ${t.done ? '<span style="width:30px"></span>' : `<button class="done-btn" data-done="${esc(t.id)}" title="Mark done" aria-label="Mark done">&#10003;</button>`}
+      ${t.done ? '<span class="done-gap"></span>' : `<button class="done-btn" data-done="${esc(t.id)}" title="Mark done" aria-label="Mark done">&#10003;</button>`}
       <div class="t-main"><div class="t-title">${esc(t.title)}</div><div class="t-meta">${meta}</div></div>
       <div class="t-due">${dueText}</div>
       ${!t.done && t.due ? `<div class="t-actions">
@@ -306,16 +340,13 @@
   function skipTask(id) {
     const t0 = state.data.tasks.find(x => x.id === id);
     if (!t0 || !t0.repeat || !t0.due) return;
-    commit(`Skip: ${t0.title}`, d => {
-      const t = d.tasks.find(x => x.id === id);
-      if (!t || !t.repeat || !t.due) return;
-      d.history.push({ id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date: t.due, note: '', cost: null, skipped: true });
+    commitWithUndo('Skip', id, t => {
+      if (!t.repeat || !t.due) return null;
+      const entry = { id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date: t.due, note: '', cost: null, skipped: true };
       t.due = L.nextDueAfterSkip(t);
       if (t.repeat.from === 'completion') t.start = t.due;
-    }).then(ok => {
-      const t = state.data.tasks.find(x => x.id === id);
-      if (ok && t) toast(`Skipped. Next one is ${prettyDate(t.due)}.`);
-    });
+      return entry;
+    }, t => `Skipped. Next one is ${prettyDate(t.due)}.`);
   }
 
   // Delay menu: push the due date back 1 day, 1 week or 2 weeks.
@@ -339,13 +370,9 @@
     const t0 = state.data.tasks.find(x => x.id === id);
     if (!t0 || !t0.due || !days) return;
     const label = { '1d': '1 day', '1w': '1 week', '2w': '2 weeks' }[by];
-    commit(`Delay ${label}: ${t0.title}`, d => {
-      const t = d.tasks.find(x => x.id === id);
-      if (t && t.due) t.due = L.addDays(t.due, days);
-    }).then(ok => {
-      const t = state.data.tasks.find(x => x.id === id);
-      if (ok && t) toast(`Delayed to ${prettyDate(t.due)}.`);
-    });
+    commitWithUndo(`Delay ${label}`, id, t => {
+      if (t.due) t.due = L.addDays(t.due, days);
+    }, t => `Delayed to ${prettyDate(t.due)}.`);
   }
 
   // ----- Calendar -----
@@ -441,8 +468,6 @@
     if (ts.includes('nodate')) return 'open';
     return 'clear';
   }
-  const roomFill = { overdue: '#f6caca', soon: '#fbe6a8', open: '#e4e9ef', clear: '#e7f6ed' };
-
   const phoneQuery = window.matchMedia('(max-width: 760px)');
   phoneQuery.addEventListener('change', () => { if (state.data && state.tab === 'floorplan') renderFloorplan(); });
 
@@ -464,15 +489,15 @@
         const label = r.short || r.name;
         const room = r.w - 20 - (n ? 56 : 0); // leave space for the count bubble
         const size = Math.max(20, Math.min(36, Math.floor(room / (label.length * 0.58))));
-        svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
-          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
+        svg += `<g class="room is-${st}${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
+          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4"></rect>
           <text x="${r.x + 10}" y="${r.y + size + 8}" style="font-size:${size}px">${esc(label)}</text>
           ${n ? `<circle class="count-bubble" cx="${r.x + r.w - 30}" cy="${r.y + 30}" r="22"></circle>
                  <text class="count-text" x="${r.x + r.w - 30}" y="${r.y + 30}">${n}</text>` : ''}
         </g>`;
       } else {
-        svg += `<g class="room${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
-          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4" fill="${roomFill[st]}"></rect>
+        svg += `<g class="room is-${st}${outside ? ' outside' : ''}${state.room === r.id ? ' selected' : ''}" data-room="${esc(r.id)}">
+          <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="4"></rect>
           <text x="${r.x + 12}" y="${r.y + 28}">${esc(r.name)}</text>
           ${n ? `<text class="badge" x="${r.x + 12}" y="${r.y + 50}">${n} task${n > 1 ? 's' : ''}</text>` : ''}
         </g>`;
@@ -597,6 +622,8 @@
     f.notes.value = v.notes || '';
     showTaskError('');
     $('#task-delete').hidden = !t;
+    $('#keep-field').hidden = !t || t.source !== 'recommended';
+    f.kept.checked = !!(t && t.kept);
     toggleRepeat();
     $('#dlg-task').showModal();
   }
@@ -745,6 +772,7 @@
       priority: f.priority.value ? Number(f.priority.value) : null, due: f.due.value || null, repeat, notes: f.notes.value.trim(),
     };
     const id = editingId;
+    const kept = f.kept.checked;
     $('#dlg-task').close();
     if (id) {
       commit(`Edit task: ${fields.title}`, d => {
@@ -754,6 +782,8 @@
         Object.assign(t, fields);
         if (repeat && repeat.from === 'schedule' && (scheduleChanged || !t.start)) t.start = fields.due;
         if (!repeat) delete t.start;
+        if (t.source === 'recommended' && kept) t.kept = true;
+        else delete t.kept;
       });
     } else {
       const t = Object.assign({ id: L.newId('t'), done: false, createdAt: today() }, fields);
@@ -821,11 +851,8 @@
     const id = doneId;
     $('#dlg-done').close();
     if (id) {
-      const title = (state.data.tasks.find(x => x.id === id) || {}).title;
-      commit(`Done: ${title}`, d => {
-        const t = d.tasks.find(x => x.id === id);
-        if (!t) return;
-        d.history.push({ id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date, note, cost: cost || null });
+      commitWithUndo('Done', id, t => {
+        const entry = { id: L.newId('h'), taskId: t.id, title: t.title, category: t.category, room: t.room || null, date, note, cost: cost || null };
         if (t.repeat) {
           t.due = L.nextDueAfterCompletion(t, date);
           if (t.repeat.from === 'completion') t.start = t.due;
@@ -833,7 +860,8 @@
           t.done = true;
           t.doneDate = date;
         }
-      }).then(ok => { if (ok) toast('Nice work! Marked done.'); });
+        return entry;
+      }, () => 'Nice work! Marked done.');
     } else {
       const entry = { id: L.newId('h'), taskId: null, title: f.title.value.trim(), category: f.category.value, room: f.room.value || null, date, note, cost: cost || null };
       commit(`Log: ${entry.title}`, d => { d.history.push(entry); });
@@ -845,6 +873,10 @@
     const f = $('#settings-form');
     const s = state.data.settings || {};
     f.dueSoonDays.value = s.dueSoonDays || L.DUE_SOON_DAYS;
+    f.theme.value = localStorage.getItem(THEME_KEY) || 'auto';
+    const n = state.data.tasks.filter(L.isSuggested).length;
+    $('#keep-all-field').hidden = !n;
+    $('#keep-all-text').textContent = `${n} task${n === 1 ? ' is' : 's are'} still tagged "Suggested". To keep just one, open it and check "Keep this task".`;
     $('#settings-conn').textContent = `Connected to ${state.conn.repo} (${state.conn.path} on ${state.conn.branch}).`;
     $('#dlg-settings').showModal();
   });
@@ -853,7 +885,17 @@
     const f = e.target;
     const vals = { dueSoonDays: Math.max(1, parseInt(f.dueSoonDays.value, 10) || 14) };
     $('#dlg-settings').close();
+    localStorage.setItem(THEME_KEY, f.theme.value);
+    window.applyTheme();
+    if (vals.dueSoonDays === soonDays()) return;
     commit('Update settings', d => { d.settings = Object.assign({}, d.settings, vals); });
+  });
+  $('#btn-keep-all').addEventListener('click', () => {
+    const n = state.data.tasks.filter(L.isSuggested).length;
+    if (!confirm(`Keep all ${n} suggested tasks and remove their "Suggested" tags? You can still edit or delete any of them.`)) return;
+    $('#dlg-settings').close();
+    commit('Keep all suggested tasks', d => { d.tasks.filter(L.isSuggested).forEach(t => { t.kept = true; }); })
+      .then(ok => { if (ok) toast('Kept. The "Suggested" tags are gone.'); });
   });
   $('#btn-logout').addEventListener('click', () => {
     if (!confirm('Remove the access key from this device? You will need to paste it again to unlock.')) return;

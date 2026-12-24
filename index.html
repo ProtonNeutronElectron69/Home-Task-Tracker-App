@@ -13,6 +13,22 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <meta name="theme-color" content="#1f3a5f">
+  <script>
+    // Light or dark: set before the page draws so it never flashes the wrong one.
+    // Follows the device unless Settings on this device says otherwise.
+    (function () {
+      var device = window.matchMedia('(prefers-color-scheme: dark)');
+      window.applyTheme = function () {
+        var choice = null;
+        try { choice = localStorage.getItem('htt.theme'); } catch (e) { /* storage blocked: follow the device */ }
+        var dark = choice === 'dark' || (choice !== 'light' && device.matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#16283f' : '#1f3a5f';
+      };
+      window.applyTheme();
+      device.addEventListener('change', window.applyTheme);
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -173,6 +189,10 @@
         </div>
       </fieldset>
       <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <div id="keep-field" class="keep">
+        <label class="check"><input type="checkbox" name="kept"> Keep this task</label>
+        <p class="muted small">It came from the suggested maintenance list. Keeping it removes the "Suggested" tag. If it doesn't apply to your house, delete it.</p>
+      </div>
       <p class="error small" id="task-error" role="alert" hidden></p>
       <div class="dlg-actions">
         <button type="button" id="task-delete" class="danger">Delete</button>
@@ -216,6 +236,17 @@
       <div class="row">
         <label>"Due soon" means within <input name="dueSoonDays" type="number" min="1"> days (also used in reminder emails)</label>
       </div>
+      <label>Appearance on this device
+        <select name="theme">
+          <option value="auto">Match this device</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <div id="keep-all-field" class="keep">
+        <p class="small" id="keep-all-text"></p>
+        <button type="button" id="btn-keep-all">Keep all suggested tasks</button>
+      </div>
       <div class="dlg-actions">
         <button type="button" id="btn-logout" class="danger">Forget key on this device</button>
         <span class="spacer"></span>
@@ -240,7 +271,7 @@
     <button data-delay-by="2w" role="menuitem">2 weeks</button>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden><span id="toast-msg"></span><button type="button" id="toast-undo" hidden>Undo</button></div>
 
   <script src="logic.js"></script>
   <script src="app.js"></script>
